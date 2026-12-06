@@ -94,12 +94,12 @@ cd .. && docker compose up -d
 - **单进程**：没有多核水平扩展，同时来 5 个以上重路由请求会排队。
 - **缓存是内存型**（`CACHE_TYPE=memory`），重启后缓存清空、首次请求变慢。
   想持久化可装 Redis 并改 `start.sh` 里的 `CACHE_TYPE=redis`。
-- **升级**：`cd native && npm i rsshub@latest && ./manage.sh restart`
+- **升级**：`cd native && npm i rsshub@latest && python3 tools/patch_timeout.py && ./manage.sh restart`
 
 ## 风控与安全
 
 - 微博/B站有频控，`CACHE_EXPIRE` 目前 300 秒，别把轮询间隔设得比它短
-- `1200` 只监听本机；要公网必须加 `ACCESS_KEY` + HTTPS + 限流
+- `1200` 默认只监听本机（`LISTEN_INADDR_ANY=0`）；要公网必须在 `.env` 显式设为 `1`，并加 `ACCESS_KEY` + HTTPS + 限流
 - 小红书必须配 cookie（`XIAOHONGSHU_COOKIE`）；抖音路由可用，但必须使用 `native/start.sh` 中配置的 Windows Chrome UA
 
 ## B站动态 → Telegram 推送（2026-12-05 新增）
@@ -116,8 +116,10 @@ cd .. && docker compose up -d
 cd native
 python3 bili_notify.py --once   # 手动跑一次（初始化/调试）
 tail -f bili_notify.log         # 看推送日志
+
+./install_bili_notify.sh        # 安装/重载 launchd 服务
+./uninstall_bili_notify.sh      # 停止并移除服务
 launchctl print gui/$(id -u)/com.bili.notify | grep -E 'state|pid'  # 服务状态
-launchctl kickstart -k gui/$(id -u)/com.bili.notify   # 重启服务
 ```
 
 ### ➕ 手动添加其他 B站 UP主

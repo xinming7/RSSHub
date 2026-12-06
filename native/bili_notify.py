@@ -321,8 +321,8 @@ def check_once(state, cfg, feeds):
         except Exception as e:
             log(f"❌ [{it['_source']}] 推送失败，下轮重试: {e}")
 
-    # 4) 只把成功送达的条目记为已见；失败条目保留，下一轮继续尝试。
-    # 同组中未实际发送的重复项（例如动态+视频同一条）成功去重后也记为已见。
+    # 4) Mark only successfully delivered items as seen; keep failures retryable.
+    # Duplicate candidates from the same media group are also considered handled.
     delivered.update(
         it["fp"]
         for it in candidates

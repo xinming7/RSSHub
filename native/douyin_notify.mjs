@@ -246,7 +246,7 @@ async function downloadImage(url, timeoutMs) {
 
 async function resolveCover(item, creator, cfg, getBrowser) {
     if (item.cover) return item.cover;
-    // RSSHub 有时不返回封面；用浏览器捕获的作品列表接口补齐。
+    // RSSHub sometimes omits the cover; fill it from the captured post list.
     let browser;
     try {
         browser = await getBrowser();

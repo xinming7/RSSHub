@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RSSHub 原生服务管理（launchd）
+# Manage the native RSSHub launchd service.
 set -euo pipefail
 LABEL="gui/$(id -u)/com.rsshub.native"
 PLIST="$HOME/Library/LaunchAgents/com.rsshub.native.plist"
@@ -10,13 +10,13 @@ ensure_plist() {
     return
   fi
   if [ ! -f "$TEMPLATE" ]; then
-    echo "启动失败: 找不到 LaunchAgent 模板 $TEMPLATE" >&2
+    echo "Start failed: LaunchAgent template not found: $TEMPLATE" >&2
     exit 1
   fi
   mkdir -p "$HOME/Library/LaunchAgents"
   sed "s#__RSSHUB_NATIVE_DIR__#$(cd "$(dirname "$0")" && pwd)#g" "$TEMPLATE" > "$PLIST"
   chmod 644 "$PLIST"
-  echo "已安装 LaunchAgent: $PLIST"
+  echo "Installed LaunchAgent: $PLIST"
 }
 
 start_service() {
@@ -26,16 +26,23 @@ start_service() {
   fi
   sleep 1
   if ! launchctl print "$LABEL" >/dev/null 2>&1; then
-    echo "启动失败: launchd 未加载 $LABEL，请检查 $PLIST 和 rsshub.err.log" >&2
+    echo "Start failed: launchd did not load $LABEL; check $PLIST and rsshub.err.log" >&2
     exit 1
   fi
-  echo "已启动"
+  echo "Started"
 }
 
 case "${1:-status}" in
   start)    start_service ;;
-  stop)     launchctl bootout "$LABEL" 2>/dev/null; echo "已停止" ;;
-  restart)  ensure_plist; launchctl kickstart -k "$LABEL"; echo "已重启" ;;
+  stop)     launchctl bootout "$LABEL" 2>/dev/null; echo "Stopped" ;;
+  restart)
+    if launchctl print "$LABEL" >/dev/null 2>&1; then
+      launchctl kickstart -k "$LABEL"
+    else
+      start_service
+    fi
+    echo "Restarted"
+    ;;
   logs)     tail -f "$(dirname "$0")/rsshub.log" ;;
   status)
     launchctl print "$LABEL" 2>/dev/null | grep -E "^\s+(state|pid|runs)" | head -3
@@ -43,5 +50,5 @@ case "${1:-status}" in
     PID=$(pgrep -f magpie-server | head -1 || true)
     [ -n "$PID" ] && ps -o rss= -p "$PID" | awk '{printf "内存: %.0f MB\n",$1/1024}'
     ;;
-  *) echo "用法: $0 {start|stop|restart|status|logs}" ;;
+  *) echo "Usage: $0 {start|stop|restart|status|logs}" ;;
 esac
