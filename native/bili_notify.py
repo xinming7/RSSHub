@@ -308,19 +308,29 @@ def check_once(state, cfg, feeds):
 
     # 3) 推送（同一轮内按收集顺序，尽量旧->新）
     sent = 0
+    delivered = set()
     for it in to_push:
         try:
             send_telegram(format_message(it, it["_label"], cfg), cfg)
             sent += 1
+            delivered.add(it["fp"])
             mk = media_key(it)
             if mk:
                 pushed_media.add(mk)
             log(f"📤 [{it['_source']}] 已推送: {it['title'][:50]}")
         except Exception as e:
-            log(f"❌ [{it['_source']}] 推送失败: {e}")
+            log(f"❌ [{it['_source']}] 推送失败，下轮重试: {e}")
 
-    # 4) 更新已见指纹（所有收集到的新条目都算已见，无论推没推）
+    # 4) 只把成功送达的条目记为已见；失败条目保留，下一轮继续尝试。
+    # 同组中未实际发送的重复项（例如动态+视频同一条）成功去重后也记为已见。
+    delivered.update(
+        it["fp"]
+        for it in candidates
+        if media_key(it) in pushed_media
+    )
     for it in candidates:
+        if it["fp"] not in delivered:
+            continue
         fs = state["feeds"][it["_feed_key"]]
         if it["fp"] not in fs["seen"]:
             fs["seen"].append(it["fp"])

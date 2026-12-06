@@ -247,8 +247,9 @@ async function downloadImage(url, timeoutMs) {
 async function resolveCover(item, creator, cfg, getBrowser) {
     if (item.cover) return item.cover;
     // RSSHub 有时不返回封面；用浏览器捕获的作品列表接口补齐。
+    let browser;
     try {
-        const browser = await getBrowser();
+        browser = await getBrowser();
         const posts = await captureCreatorPosts(browser, creator, cfg);
         return posts.find((post) => post.id === item.id)?.cover || '';
     } catch {

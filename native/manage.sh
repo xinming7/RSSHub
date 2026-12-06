@@ -3,11 +3,39 @@
 set -euo pipefail
 LABEL="gui/$(id -u)/com.rsshub.native"
 PLIST="$HOME/Library/LaunchAgents/com.rsshub.native.plist"
+TEMPLATE="$(cd "$(dirname "$0")" && pwd)/com.rsshub.native.plist"
+
+ensure_plist() {
+  if [ -f "$PLIST" ]; then
+    return
+  fi
+  if [ ! -f "$TEMPLATE" ]; then
+    echo "启动失败: 找不到 LaunchAgent 模板 $TEMPLATE" >&2
+    exit 1
+  fi
+  mkdir -p "$HOME/Library/LaunchAgents"
+  sed "s#__RSSHUB_NATIVE_DIR__#$(cd "$(dirname "$0")" && pwd)#g" "$TEMPLATE" > "$PLIST"
+  chmod 644 "$PLIST"
+  echo "已安装 LaunchAgent: $PLIST"
+}
+
+start_service() {
+  ensure_plist
+  if ! launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null; then
+    launchctl kickstart "$LABEL"
+  fi
+  sleep 1
+  if ! launchctl print "$LABEL" >/dev/null 2>&1; then
+    echo "启动失败: launchd 未加载 $LABEL，请检查 $PLIST 和 rsshub.err.log" >&2
+    exit 1
+  fi
+  echo "已启动"
+}
 
 case "${1:-status}" in
-  start)    launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null || launchctl kickstart "$LABEL" 2>/dev/null || true; echo "已启动" ;;
+  start)    start_service ;;
   stop)     launchctl bootout "$LABEL" 2>/dev/null; echo "已停止" ;;
-  restart)  launchctl kickstart -k "$LABEL"; echo "已重启" ;;
+  restart)  ensure_plist; launchctl kickstart -k "$LABEL"; echo "已重启" ;;
   logs)     tail -f "$(dirname "$0")/rsshub.log" ;;
   status)
     launchctl print "$LABEL" 2>/dev/null | grep -E "^\s+(state|pid|runs)" | head -3
