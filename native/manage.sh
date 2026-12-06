@@ -45,7 +45,7 @@ case "${1:-status}" in
     ;;
   logs)     tail -f "$(dirname "$0")/rsshub.log" ;;
   status)
-    launchctl print "$LABEL" 2>/dev/null | grep -E "^\s+(state|pid|runs)" | head -3
+    launchctl print "$LABEL" 2>/dev/null | grep -E "^\s+(state|pid|runs)" | head -3 || true
     echo -n "健康检查: "; curl -s -o /dev/null -w "%{http_code}\n" --max-time 10 --noproxy '*' http://127.0.0.1:1200/healthz
     PID=$(pgrep -f magpie-server | head -1 || true)
     [ -n "$PID" ] && ps -o rss= -p "$PID" | awk '{printf "内存: %.0f MB\n",$1/1024}'

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 安装/重载抖音 -> Telegram launchd 服务
+# Install or reload the Douyin -> Telegram launchd service.
 set -euo pipefail
 cd "$(dirname "$0")"
 LABEL="gui/$(id -u)/com.douyin.notify"
@@ -14,6 +14,6 @@ launchctl bootstrap "gui/$(id -u)" "$PLIST"
 launchctl kickstart -k "$LABEL"
 
 sleep 2
-# RSSHub 首次抓取抖音页面可能耗时 30–60 秒，launchd 不要把它当作卡死。
+# RSSHub can take 30-60 seconds on the first Douyin fetch; do not treat it as hung.
 launchctl print "$LABEL" | grep -E 'state =|pid =' | head -4
-echo "抖音推送服务已安装并启动。日志: $(pwd)/douyin_notify.log"
+echo "Douyin notification service installed. Log: $(pwd)/douyin_notify.log"

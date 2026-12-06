@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""从本机 Chrome 读取指定域名的 Cookie，输出 RSSHub 需要的格式。
+"""Read cookies for a domain from local Chrome and print RSSHub-ready values.
 
-用法：
+Usage:
     python3 extract_cookies.py weibo.cn
     python3 extract_cookies.py xiaohongshu.com --raw
 """
@@ -62,7 +62,7 @@ def main():
     args = ap.parse_args()
 
     if not os.path.exists(PROFILE):
-        sys.exit("找不到 Chrome Cookie 数据库")
+        sys.exit("Chrome cookie database not found")
 
     tmp = tempfile.mkdtemp()
     dst = os.path.join(tmp, "Cookies")
@@ -83,7 +83,7 @@ def main():
     shutil.rmtree(tmp, ignore_errors=True)
 
     if not rows:
-        sys.exit(f"没有找到 {args.domain} 的 cookie")
+        sys.exit(f"No cookies found for {args.domain}")
 
     pairs, seen = [], set()
     for host, name, enc, plain in rows:

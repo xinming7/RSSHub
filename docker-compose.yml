@@ -1,30 +1,30 @@
-# 【当前在用】RSSHub 单容器自带 Chromium，不需要 browserless
-# 启动： docker compose up -d
-# 内存占用比「轻量版 + browserless」高约 400MB，但少一个组件、少一个故障点
-# 若想换成轻量版 + 独立浏览器，用 docker-compose.split.yml
+# Current setup: RSSHub with bundled Chromium; no browserless service is needed.
+# Start: docker compose up -d
+# Uses about 400MB more memory than lightweight + browserless, with one fewer component.
+# To use lightweight + standalone browser, switch to docker-compose.split.yml.
 services:
   rsshub:
     image: diygod/rsshub:chromium-bundled
     container_name: rsshub
-    # 跳过镜像默认的 `npm run start` 包装进程（实测多占 164MB），直接跑 node
+    # Skip the image wrapper (`npm run start`, about 164MB extra) and run node directly.
     command: ['node', 'dist/index.mjs']
     restart: unless-stopped
     ports:
-      - '1200:1200'
+      - '127.0.0.1:1200:1200'
     env_file:
       - path: .env
         required: false
     environment:
       NODE_ENV: production
       TZ: Asia/Shanghai
-      # 限制 V8 堆上限，实测 256MB 足够跑普通路由 + 浏览器渲染路由
+      # Cap the V8 heap; 256MB is sufficient for normal and browser-rendered routes.
       NODE_OPTIONS: '--max-old-space-size=256 --max-http-header-size=32768'
       CACHE_TYPE: redis
       REDIS_URL: 'redis://redis:6379/'
       CACHE_EXPIRE: '300'
       REQUEST_RETRY: '2'
-      # chromium-bundled 镜像内已内置浏览器，用本地启动而非 CDP
-      # （不设置 PLAYWRIGHT_CDP_ENDPOINT 即可）
+      # The bundled image includes Chromium; use local launch instead of CDP.
+      # Leave PLAYWRIGHT_CDP_ENDPOINT unset.
     healthcheck:
       test: ['CMD', 'curl', '-f', 'http://localhost:1200/healthz']
       interval: 30s

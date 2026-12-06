@@ -24,6 +24,7 @@ if not targets:
     sys.exit("No RSSHub browser timeout implementation found; make sure rsshub is installed")
 
 patched = 0
+unmatched = []
 for p in targets:
     s = open(p).read()
     if NEW in s:
@@ -31,9 +32,12 @@ for p in targets:
         continue
     if OLD not in s:
         print(f"Pattern not found (upstream may have changed): {p}")
+        unmatched.append(p)
         continue
     open(p, 'w').write(s.replace(OLD, NEW))
     print(f"Patched: {p}")
     patched += 1
 
 print(f"\nDone. Patched {patched} file(s).")
+if unmatched:
+    sys.exit(f"Unable to patch {len(unmatched)} RSSHub browser timeout file(s); update tools/patch_timeout.py")

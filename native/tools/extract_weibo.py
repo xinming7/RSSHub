@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""微博特殊处理：合并 .weibo.com + .weibo.cn 的 cookie（RSSHub 用 m.weibo.cn 接口）"""
+"""Weibo-specific merge of .weibo.com and .weibo.cn cookies for RSSHub's m.weibo.cn API."""
 import sys
 sys.path.insert(0, '.')
 from extract_cookies import PROFILE, derive, decrypt, get_safe_storage_key

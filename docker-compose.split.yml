@@ -1,32 +1,32 @@
-# 备选方案：轻量版 rsshub + 独立 browserless
-# 启动： docker compose -f docker-compose.split.yml up -d
-# 适合：想做浏览器资源隔离/单独限流时。镜像需从 ghcr.io 拉取（曾因本机代理超时失败）
+# Alternative: lightweight RSSHub + standalone browserless.
+# Start: docker compose -f docker-compose.split.yml up -d
+# Use when browser isolation or separate limits are needed; the image is pulled from ghcr.io.
 services:
   rsshub:
-    # 三种镜像选一个：
-    #   diygod/rsshub                   官方轻量版，不支持需要 JS 渲染的路由（抖音/小红书等会失败）
-    #   diygod/rsshub:chromium-bundled  自带 Chromium，能跑 JS 路由，镜像 ~1.5G
-    #   本文件使用「轻量版 + 独立 browserless」方案：省内存、可单独重启浏览器
+    # Choose one image:
+    #   diygod/rsshub                   Lightweight image; JS-rendered routes fail.
+    #   diygod/rsshub:chromium-bundled  Includes Chromium; supports JS routes; ~1.5G.
+    #   This file uses lightweight + browserless: lower memory and browser restarts independently.
     image: diygod/rsshub
     container_name: rsshub
     restart: unless-stopped
     ports:
-      - '1200:1200'
-    # 所有 COOKIE / TOKEN 都从 .env 读取（支持 BILIBILI_COOKIE_<uid> 这种动态变量名）
+      - '127.0.0.1:1200:1200'
+    # Read cookies and tokens from .env, including dynamic names such as BILIBILI_COOKIE_<uid>.
     env_file:
       - path: .env
         required: false
     environment:
       NODE_ENV: production
       TZ: Asia/Shanghai
-      # ---- 缓存：必须开，否则容易被目标站封 ----
+      # ---- Cache: keep enabled to reduce target-site blocking ----
       CACHE_TYPE: redis
       REDIS_URL: 'redis://redis:6379/'
-      CACHE_EXPIRE: '300' # 路由缓存秒数，越小越实时、越容易被封
+      CACHE_EXPIRE: '300' # Route cache seconds; lower is fresher but more likely to be blocked.
       REQUEST_RETRY: '2'
-      # ---- 浏览器：给需要 JS 渲染的路由用 ----
+      # ---- Browser for routes that require JS rendering ----
       PLAYWRIGHT_CDP_ENDPOINT: 'ws://browserless:3000?token=${BROWSERLESS_TOKEN:-rsshub}'
-      # ---- 公网鉴权：只在对外暴露时打开（写在 .env 里）----
+      # ---- Public access key: enable in .env only when exposing publicly ----
     healthcheck:
       test: ['CMD', 'curl', '-f', 'http://localhost:1200/healthz']
       interval: 30s
@@ -44,10 +44,10 @@ services:
     restart: unless-stopped
     environment:
       TOKEN: '${BROWSERLESS_TOKEN:-rsshub}'
-      CONCURRENT: '4'      # 同时渲染的页面数，机器小就调低
+      CONCURRENT: '4'      # Concurrent rendered pages; lower this on small machines.
       QUEUED: '10'
       TIMEOUT: '120000'
-    shm_size: '1gb'        # Chromium 必需，否则会随机崩
+    shm_size: '1gb'        # Required by Chromium to avoid random crashes.
     ulimits:
       core: { hard: 0, soft: 0 }
 
@@ -55,7 +55,7 @@ services:
     image: redis:alpine
     container_name: rsshub-redis
     restart: unless-stopped
-    command: ['redis-server', '--save', '', '--appendonly', 'no']  # 纯缓存，不落盘
+    command: ['redis-server', '--save', '', '--appendonly', 'no']  # Cache only; do not persist.
     volumes:
       - redis-data:/data
     healthcheck:

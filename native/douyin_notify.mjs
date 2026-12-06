@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 /**
- * 抖音创作者作品更新 -> Telegram 推送
+ * Douyin creator post updates -> Telegram notifications.
  *
- * 数据源优先级：
- *   1. 本地 RSSHub /douyin/user/:uid
- *   2. RSSHub 失败时，用 patchright + 本机 Chrome 打开创作者主页，
- *      捕获页面自己发出的已签名作品列表接口作为兜底。
+ * Source priority:
+ *   1. Local RSSHub /douyin/user/:uid
+ *   2. If RSSHub fails, open the creator page with patchright + local Chrome and
+ *      capture the signed post-list API response as a fallback.
  *
- * 注意：RSSHub 抖音路由对浏览器 UA 敏感。native/start.sh 已固定为
- * Windows Chrome UA，否则 macOS 默认 UA 会触发风控并返回空 JSON。
+ * Note: the RSSHub Douyin route is sensitive to the browser UA. native/start.sh
+ * pins a Windows Chrome UA; the default macOS UA triggers anti-bot checks and
+ * returns empty JSON.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -45,7 +46,7 @@ function log(message) {
     try {
         fs.appendFileSync(LOG_FILE, `${line}\n`, 'utf8');
     } catch {
-        // 日志失败不能影响推送主流程
+        // Logging failures must not break the notification flow.
     }
 }
 
@@ -233,6 +234,21 @@ async function parseTelegramResponse(response) {
     return result;
 }
 
+async function sendTelegram(text, telegram) {
+    const response = await fetch(telegramApiUrl(telegram, 'sendMessage'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            chat_id: telegram.chat_id,
+            text,
+            parse_mode: 'HTML',
+            disable_web_page_preview: false,
+        }),
+        signal: AbortSignal.timeout(30_000),
+    });
+    return parseTelegramResponse(response);
+}
+
 async function downloadImage(url, timeoutMs) {
     const response = await fetch(url, {
         headers: { 'User-Agent': DEFAULT_UA, Referer: 'https://www.douyin.com/' },
@@ -309,7 +325,7 @@ function launchOptions(cfg) {
 }
 
 async function launchBrowser(cfg) {
-    // 只有 RSSHub 失败、确实需要浏览器兜底时才加载 patchright。
+    // Load patchright only when RSSHub fails and the browser fallback is needed.
     const { chromium } = await import('patchright');
     const browser = await chromium.launch(launchOptions(cfg));
     log(`🌐 浏览器兜底已启动: ${browser.version()}`);
@@ -453,7 +469,7 @@ async function captureInContext(browser, creator, cfg, profile) {
             const text = await response.text();
             if (text.trim().startsWith('{')) capturedText = text;
         } catch {
-            // 交给重试逻辑处理
+            // Let the retry logic handle the failure.
         }
     });
 
@@ -490,7 +506,7 @@ async function captureInContext(browser, creator, cfg, profile) {
                 }, capturedUrl);
                 if (replay.text.trim().startsWith('{')) text = replay.text;
             } catch {
-                // 保留空响应错误
+                // Preserve the empty-response error.
             }
         }
 
@@ -508,7 +524,7 @@ async function captureInContext(browser, creator, cfg, profile) {
             posts.hasNoCreateTime = true;
         }
         posts.source = '浏览器兜底';
-        // 抖音 PC 接口首屏偶尔会在置顶作品后补一条旧作品，首屏 ID 作为基线。
+        // The first page can include an old post after pinned posts; use its IDs as the baseline.
         posts.firstPageIds = data.aweme_list
             .filter((post) => post && post.aweme_id)
             .map((post) => String(post.aweme_id))
@@ -585,7 +601,7 @@ async function fetchCreatorPosts(getBrowser, creator, cfg) {
             log(`⚠️ [${creator.name}] 浏览器兜底第 ${attempt}/${cfg.fetchRetries} 次失败: ${error.message}`);
             if (attempt < cfg.fetchRetries) await sleep(3000);
         } finally {
-            // 每次抓取后关闭浏览器，避免 Chromium 进程在常驻服务中累积。
+            // Close the browser after each fetch to avoid Chromium process buildup.
             await closeBrowser(browser);
         }
     }
@@ -628,10 +644,10 @@ async function runOnce(getBrowser, cfg, telegram, dryRun, releaseBrowser = async
             const baselineIds = new Set(feed.baseline_ids || []);
             const firstPageIds = posts.firstPageIds || posts.map((post) => post.id);
             const firstPageNewIds = new Set(firstPageIds.filter((id) => !baselineIds.has(id)));
-            // 只信任首屏里出现、且不在历史基线中的 ID；
-            // 有发布时间时必须落在 max_post_age_seconds 内，避免置顶旧作品被误判为新作品。
-            // RSSHub 有 pubDate 时按 max_post_age_seconds 过滤；浏览器兜底没有发布时间，
-            // 只按“首屏新增 ID”判断，避免置顶旧作品被误推。
+            // Trust only IDs present on the first page and absent from the baseline.
+            // When a publish time exists, enforce max_post_age_seconds so pinned old posts
+            // are not treated as new. RSSHub posts use this age filter; browser fallback
+            // posts without timestamps rely on first-page-new IDs only.
             const newPosts = posts
                 .filter((post) => !seen.has(post.id))
                 .filter((post) => firstPageNewIds.has(post.id))
@@ -669,7 +685,7 @@ async function runOnce(getBrowser, cfg, telegram, dryRun, releaseBrowser = async
             log(`❌ [${creator.name}] 抓取失败: ${error.message}`);
         }
 
-        // 每个创作者处理完立即释放浏览器，避免多个 Chromium 进程堆积。
+        // Release the browser after each creator to avoid accumulating Chromium processes.
         await releaseBrowser();
 
         if (index < cfg.creators.length - 1 && cfg.creatorDelayMs > 0) {
