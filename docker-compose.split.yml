@@ -1,0 +1,69 @@
+# 备选方案：轻量版 rsshub + 独立 browserless
+# 启动： docker compose -f docker-compose.split.yml up -d
+# 适合：想做浏览器资源隔离/单独限流时。镜像需从 ghcr.io 拉取（曾因本机代理超时失败）
+services:
+  rsshub:
+    # 三种镜像选一个：
+    #   diygod/rsshub                   官方轻量版，不支持需要 JS 渲染的路由（抖音/小红书等会失败）
+    #   diygod/rsshub:chromium-bundled  自带 Chromium，能跑 JS 路由，镜像 ~1.5G
+    #   本文件使用「轻量版 + 独立 browserless」方案：省内存、可单独重启浏览器
+    image: diygod/rsshub
+    container_name: rsshub
+    restart: unless-stopped
+    ports:
+      - '1200:1200'
+    # 所有 COOKIE / TOKEN 都从 .env 读取（支持 BILIBILI_COOKIE_<uid> 这种动态变量名）
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      TZ: Asia/Shanghai
+      # ---- 缓存：必须开，否则容易被目标站封 ----
+      CACHE_TYPE: redis
+      REDIS_URL: 'redis://redis:6379/'
+      CACHE_EXPIRE: '300' # 路由缓存秒数，越小越实时、越容易被封
+      REQUEST_RETRY: '2'
+      # ---- 浏览器：给需要 JS 渲染的路由用 ----
+      PLAYWRIGHT_CDP_ENDPOINT: 'ws://browserless:3000?token=${BROWSERLESS_TOKEN:-rsshub}'
+      # ---- 公网鉴权：只在对外暴露时打开（写在 .env 里）----
+    healthcheck:
+      test: ['CMD', 'curl', '-f', 'http://localhost:1200/healthz']
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    depends_on:
+      redis:
+        condition: service_healthy
+      browserless:
+        condition: service_started
+
+  browserless:
+    image: ghcr.io/browserless/chromium
+    container_name: rsshub-browserless
+    restart: unless-stopped
+    environment:
+      TOKEN: '${BROWSERLESS_TOKEN:-rsshub}'
+      CONCURRENT: '4'      # 同时渲染的页面数，机器小就调低
+      QUEUED: '10'
+      TIMEOUT: '120000'
+    shm_size: '1gb'        # Chromium 必需，否则会随机崩
+    ulimits:
+      core: { hard: 0, soft: 0 }
+
+  redis:
+    image: redis:alpine
+    container_name: rsshub-redis
+    restart: unless-stopped
+    command: ['redis-server', '--save', '', '--appendonly', 'no']  # 纯缓存，不落盘
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 5s
+
+volumes:
+  redis-data:

@@ -1,0 +1,9 @@
+{
+  "name": "rsshub-native",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "patchright": "^1.64.3",
+    "rsshub": "^2026.12.1-8804.g0599012"
+  }
+}
