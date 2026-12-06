@@ -42,3 +42,11 @@ package-lock.json
 # pnpm-lock.yaml
 yarn.lock
 yarn-error.log
+
+# Local RSSHub deployment files
+.env
+native/bili_config.json
+native/*_state.json
+native/__pycache__/
+native/tools/__pycache__/
+docker-compose.yml.bak

@@ -1,0 +1,61 @@
+{
+  "_note": "Douyin creator notification config. Add one creators entry; get sec_uid from https://www.douyin.com/user/MS4w...",
+  "_fetching": "Prefer local RSSHub /douyin/user/:uid; use the browser fallback only when RSSHub fails.",
+  "_example": "{ \"sec_uid\": \"MS4wLjABAAAA...\", \"name\": \"Creator name\" }",
+  "creators": [
+    {
+      "sec_uid": "MS4wLjABAAAAIxfhfcZxR6pjk145jZKDdRM2D-_41Su_KAl_ZtqyBFE",
+      "name": "梦莱加德"
+    },
+    {
+      "sec_uid": "MS4wLjABAAAApWHJZteaVBxvLu2wEvrhtDacC_-_H0oM9kgi_cbwH_k",
+      "name": "如月初弦"
+    },
+    {
+      "sec_uid": "MS4wLjABAAAAQfPiU0ly7ONS_lg0HXyvX7H2YlwC5qFJqXidR_oIgPKAhJ1iiszrW4H47IKUE9Aq",
+      "name": "社恐呆里克"
+    },
+    {
+      "sec_uid": "MS4wLjABAAAA7Lq10Zo_NnqftVdoAlbke2AJFVZ4lr2l6bKN1qIlxfk",
+      "name": "老张是大佬"
+    },
+    {
+      "sec_uid": "MS4wLjABAAAAOdg_QDS4FuzMH6gTpQbqpO-FU099_QF_nYpEVfe7ZEpeYUcRPsCtSYsVCEUqkyYm",
+      "name": "何老师在发呆"
+    },
+    {
+      "sec_uid": "MS4wLjABAAAAPC7lCldpKju719-YlT3FJy06RNX2f8WT0qCt0sKoRVc",
+      "name": "管家小葛"
+    },
+    {
+      "sec_uid": "MS4wLjABAAAAt2N8a6NX9fwUXQRUSW2_neQsQy_z-LRSM0S3jioc2rmS6bNhhEpq1cGSevx6Ynca",
+      "name": "无穷小亮的科普日常"
+    },
+    {
+      "sec_uid": "MS4wLjABAAAA_py8TGmFe6t8KDY04LU0JH9Yr9ml54dCjRFi0mc1lwI",
+      "name": "毒舌电影"
+    }
+  ],
+  "telegram": {
+    "_note": "When token/chat_id are empty, reuse bili_config.json telegram settings; DOUYIN_TELEGRAM_BOT_TOKEN / DOUYIN_TELEGRAM_CHAT_ID override them."
+  },
+  "interval": 300,
+  "request_timeout_ms": 30000,
+  "creator_delay_ms": 2000,
+  "fetch_retries": 1,
+  "max_post_age_seconds": 2592000,
+  "use_rsshub": true,
+  "rsshub_base": "http://127.0.0.1:1200",
+  "rsshub_timeout_ms": 60000,
+  "browser": {
+    "headless": true,
+    "executable_path": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+  },
+  "tags": {
+    "platform": "抖音",
+    "groups": {}
+  },
+  "page_reloads": 2,
+  "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36",
+  "rsshub_retries": 1
+}

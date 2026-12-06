@@ -1,0 +1,174 @@
+{
+  "_note": "Bilibili notification config: add one {uid, name} entry to up_main, then restart the service.",
+  "_routes": "dynamic=posts, video=uploads. Remove one route to monitor only the other.",
+  "up_main": [
+    {
+      "uid": "504934876",
+      "name": "渤海小吏",
+      "routes": [
+        "dynamic",
+        "video"
+      ]
+    },
+    {
+      "uid": "585267",
+      "name": "-纯黑-",
+      "routes": [
+        "dynamic",
+        "video"
+      ]
+    },
+    {
+      "uid": "13354765",
+      "name": "徐大虾咯",
+      "routes": [
+        "dynamic",
+        "video"
+      ]
+    },
+    {
+      "uid": "23947287",
+      "name": "小约翰可汗",
+      "routes": [
+        "dynamic",
+        "video"
+      ]
+    },
+    {
+      "uid": "25876945",
+      "name": "极客湾Geekerwan",
+      "routes": [
+        "dynamic",
+        "video"
+      ]
+    },
+    {
+      "uid": "519872016",
+      "name": "历史调研室",
+      "routes": [
+        "dynamic",
+        "video"
+      ]
+    },
+    {
+      "uid": "87670515",
+      "name": "神秘园",
+      "routes": [
+        "dynamic",
+        "video"
+      ]
+    },
+    {
+      "uid": "612194373",
+      "name": "沙盘上的战争",
+      "routes": [
+        "dynamic",
+        "video"
+      ]
+    },
+    {
+      "uid": "1858861103",
+      "name": "迷因水母",
+      "routes": [
+        "dynamic",
+        "video"
+      ]
+    },
+    {
+      "uid": "12890453",
+      "name": "程序员鱼皮",
+      "routes": [
+        "dynamic",
+        "video"
+      ]
+    },
+    {
+      "uid": "14583962",
+      "name": "思维实验室",
+      "routes": [
+        "dynamic",
+        "video"
+      ]
+    },
+    {
+      "uid": "1140672573",
+      "name": "小王Albert",
+      "routes": [
+        "dynamic",
+        "video"
+      ]
+    },
+    {
+      "uid": "520819684",
+      "name": "小Lin说",
+      "routes": [
+        "dynamic",
+        "video"
+      ]
+    },
+    {
+      "uid": "407054668",
+      "name": "亿点点不一样",
+      "routes": [
+        "dynamic",
+        "video"
+      ]
+    },
+    {
+      "uid": "79577853",
+      "name": "智能路障",
+      "routes": [
+        "dynamic",
+        "video"
+      ]
+    },
+    {
+      "uid": "2026173074",
+      "name": "温竣岩",
+      "routes": [
+        "dynamic",
+        "video"
+      ]
+    },
+    {
+      "uid": "386106307",
+      "name": "杜克环游世界",
+      "routes": [
+        "dynamic",
+        "video"
+      ]
+    },
+    {
+      "uid": "641975239",
+      "name": "刘谦",
+      "routes": [
+        "dynamic",
+        "video"
+      ]
+    },
+    {
+      "uid": "444728505",
+      "name": "小狮日记",
+      "routes": [
+        "dynamic",
+        "video"
+      ]
+    }
+  ],
+  "route_names": {
+    "dynamic": "动态",
+    "video": "视频"
+  },
+  "rsshub_base": "http://127.0.0.1:1200",
+  "telegram": {
+    "token": "",
+    "chat_id": ""
+  },
+  "interval": 300,
+  "tags": {
+    "_note": "platform=platform tag; tag_alias overrides creator tags by uid; groups adds optional tags by uid.",
+    "platform": "B站",
+    "tag_alias": {},
+    "groups": {}
+  }
+}

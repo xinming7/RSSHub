@@ -1,0 +1,19 @@
+# 每行一个 RSSHub 路由（自动拼 http://127.0.0.1:1200）
+# 跑 ./check.sh urls.txt 体检
+
+# --- 实例健康 ---
+/healthz
+
+# --- 已验证（2026-12-01 配 cookie 后）---
+/weibo/user/1195230310
+/youtube/channel/UCDwDMPOZfxVV0x_dz0eQ8KQ
+/github/activity/DIYgod
+/telegram/channel/awesomeRSSHub
+/zhihu/people/activities/diygod
+/bilibili/user/dynamic/2267573
+/xiaohongshu/user/593032945e87e77791e03696/notes
+/twitter/user/DIYgod
+/instagram/user/nasa
+
+# --- 已知限制：抖音路由走浏览器渲染，cookie 不生效 ---
+# /douyin/user/MS4wLjABAAAARcAHmmF9mAG3JEixq_CdP72APhBlGlLVbN-1eBcPqao

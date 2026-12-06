@@ -1,0 +1,4 @@
+cookie.env
+node_modules/
+browsers/
+*.log
