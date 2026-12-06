@@ -1,7 +1,7 @@
 {
-  "_说明": "抖音创作者作品推送配置。在 creators 数组中加一行即可；sec_uid 可从主页 https://www.douyin.com/user/MS4w... 中获取。",
-  "_抓取说明": "优先走本地 RSSHub /douyin/user/:uid；RSSHub 失败时才启动浏览器兜底。",
-  "_示例": "{ \"sec_uid\": \"MS4wLjABAAAA...\", \"name\": \"创作者名\" }",
+  "_note": "Douyin creator notification config. Add one creators entry; get sec_uid from https://www.douyin.com/user/MS4w...",
+  "_fetching": "Prefer local RSSHub /douyin/user/:uid; use the browser fallback only when RSSHub fails.",
+  "_example": "{ \"sec_uid\": \"MS4wLjABAAAA...\", \"name\": \"Creator name\" }",
   "creators": [
     {
       "sec_uid": "MS4wLjABAAAAIxfhfcZxR6pjk145jZKDdRM2D-_41Su_KAl_ZtqyBFE",
@@ -37,7 +37,7 @@
     }
   ],
   "telegram": {
-    "_说明": "token/chat_id 留空时自动复用 bili_config.json 的 telegram 配置；也可用环境变量 DOUYIN_TELEGRAM_BOT_TOKEN / DOUYIN_TELEGRAM_CHAT_ID 覆盖。"
+    "_note": "When token/chat_id are empty, reuse bili_config.json telegram settings; DOUYIN_TELEGRAM_BOT_TOKEN / DOUYIN_TELEGRAM_CHAT_ID override them."
   },
   "interval": 300,
   "request_timeout_ms": 30000,

@@ -2,30 +2,7 @@
 
 This guide documents the local macOS + launchd deployment. The upstream RSSHub landing page remains in the repository root `README.md`.
 
-## 抖音 → Telegram
-
-- 主脚本：`douyin_notify.mjs`
-- 配置：`douyin_config.json`（添加 `creators[].sec_uid`）
-- 状态：`douyin_notify_state.json`
-- 日志：`douyin_notify.log`
-- launchd 模板：`com.douyin.notify.plist`
-- 安装/重载：`./install_douyin_notify.sh`
-- 停止/移除：`./uninstall_douyin_notify.sh`
-
-手动验证：
-
-```bash
-node douyin_notify.mjs --once --dry-run
-node douyin_notify.mjs --once
-```
-
-默认每 300 秒抓取一次：优先走 RSSHub `/douyin/user/:uid`，失败后才启动浏览器兜底。
-当前配置 8 个创作者；RSSHub 冷启动较慢时会自动切换浏览器。
-RSSHub 需由 `start.sh` 启动，且 `UA` 必须为 Windows Chrome UA（已配置）。
-
----
-
-# RSSHub 本地实例（追踪指定社交账号 → 通知）
+## Local instance: tracked social accounts -> notifications
 
 **当前运行方式：Node 原生 + launchd（Docker 已停止，未卸载）**
 
@@ -38,7 +15,7 @@ RSSHub 需由 `start.sh` 启动，且 `UA` 必须为 Windows Chrome UA（已配�
 ```
 RSSHub/
 ├── native/                    ← 【在用】Node 原生版
-│   ├── start.sh               启动脚本（环境变量都在这里）
+│   ├── start.sh               launch script (environment variables live here)
 │   ├── manage.sh              服务管理：start/stop/restart/status/logs
 │   ├── rsshub.log             运行日志
 │   ├── rsshub.err.log         错误日志（崩溃看这个）

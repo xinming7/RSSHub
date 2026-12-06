@@ -20,5 +20,5 @@ launchctl bootstrap "gui/$(id -u)" "$PLIST"
 launchctl kickstart -k "$LABEL"
 
 sleep 2
-launchctl print "$LABEL" | grep -E 'state =|pid =' | head -4
+launchctl print "$LABEL" 2>/dev/null | grep -E 'state =|pid =' | head -4 || true
 echo "Bilibili notification service installed. Log: $(pwd)/bili_notify.log"

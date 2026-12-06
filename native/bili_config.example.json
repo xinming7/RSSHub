@@ -1,6 +1,6 @@
 {
-  "_说明": "B站推送配置：添加 UP主只需在 up_main 里加一行 {uid, name}。改完重启服务即可。",
-  "_路由说明": "dynamic=动态, video=视频投稿。想只监控某一种就删掉另一种。",
+  "_note": "Bilibili notification config: add one {uid, name} entry to up_main, then restart the service.",
+  "_routes": "dynamic=posts, video=uploads. Remove one route to monitor only the other.",
   "up_main": [
     {
       "uid": "504934876",
@@ -166,7 +166,7 @@
   },
   "interval": 300,
   "tags": {
-    "_说明": "platform=平台标签；tag_alias 可按 uid 改 UP主标签；groups 可按 uid 分组追加标签（可选）。",
+    "_note": "platform=platform tag; tag_alias overrides creator tags by uid; groups adds optional tags by uid.",
     "platform": "B站",
     "tag_alias": {},
     "groups": {}

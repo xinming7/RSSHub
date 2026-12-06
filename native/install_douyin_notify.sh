@@ -15,5 +15,5 @@ launchctl kickstart -k "$LABEL"
 
 sleep 2
 # RSSHub can take 30-60 seconds on the first Douyin fetch; do not treat it as hung.
-launchctl print "$LABEL" | grep -E 'state =|pid =' | head -4
+launchctl print "$LABEL" 2>/dev/null | grep -E 'state =|pid =' | head -4 || true
 echo "Douyin notification service installed. Log: $(pwd)/douyin_notify.log"
