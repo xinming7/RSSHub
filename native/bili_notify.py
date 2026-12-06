@@ -359,7 +359,7 @@ def main():
     global cfg
     cfg = load_config()
     feeds = build_feeds(cfg)
-    interval = int(os.environ.get("BILI_POLL_INTERVAL", cfg.get("interval", 60)))
+    interval = int(os.environ.get("BILI_POLL_INTERVAL", cfg.get("interval", 300)))
 
     log(f"🚀 B站推送启动：{len(cfg['up_main'])} 个UP主，{len(feeds)} 个路由，间隔={interval}s")
     for key, info in feeds.items():

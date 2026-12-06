@@ -14,7 +14,7 @@
     <key>EnvironmentVariables</key>
     <dict>
         <key>BILI_POLL_INTERVAL</key>
-        <string>60</string>
+        <string>300</string>
     </dict>
     <key>RunAtLoad</key>
     <true/>

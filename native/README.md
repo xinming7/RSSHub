@@ -166,7 +166,7 @@ launchctl print gui/$(id -u)/com.bili.notify | grep -E 'state|pid'  # 服务状�
 - `name`：随便起，只用于推送消息里显示
 - `routes`：`dynamic`=动态，`video`=视频投稿；只想要一种就只写一个
 
-**当前已监控 18 个 UP主**（共 36 个 feed：动态+视频各 18）。
+**当前已监控 19 个 UP主**（共 38 个 feed：动态+视频各 19）。
 
 **改完必须重启服务生效**：
 ```bash
