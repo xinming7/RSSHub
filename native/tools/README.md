@@ -14,7 +14,7 @@ Chrome 在 macOS 上把 cookie 存在
 ## 用法
 
 ```bash
-cd /Users/liujiaming/Ai/project/RSSHub/native/tools
+cd /path/to/RSSHub/native/tools
 
 ./make_env.sh                       # 一键生成全部平台的 cookie.env
 python3 extract_cookies.py weibo.cn # 单独看某平台

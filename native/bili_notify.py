@@ -178,7 +178,7 @@ def sanitize_tag(name):
     """Convert a creator name into a Telegram-safe hashtag fragment.
     Remove unsupported or ambiguous characters while keeping letters, digits, and underscores.
     """
-    t = re.sub(r"[\s\-·/\\|()（）\[\]【】.,，。:：;；!！?？'\"“”‘’]+", "_", name.strip())
+    t = re.sub(r"[\s\-·/\\|()（）\[\]【】.,，。:：;；!！?？'\"“”‘’<>&]+", "_", name.strip())
     t = re.sub(r"_+", "_", t).strip("_")
     # Telegram hashtags cannot be all digits or contain #; fall back when empty.
     return t or "up"

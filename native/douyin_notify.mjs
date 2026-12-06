@@ -166,7 +166,7 @@ function stripHtml(value) {
 
 function sanitizeTag(value) {
     let tag = String(value ?? '')
-        .replace(/[\s\-·/\\|()（）\[\]【】.,，。:：;；!！?？'"“”‘’]+/g, '_')
+        .replace(/[\s\-·/\\|()（）\[\]【】.,，。:：;；!！?？'"“”‘’<>&]+/g, '_')
         .replace(/_+/g, '_')
         .replace(/^_+|_+$/g, '');
     if (!tag || /^\d+$/.test(tag)) tag = 'douyin';

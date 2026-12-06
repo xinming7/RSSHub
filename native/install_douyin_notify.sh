@@ -6,7 +6,7 @@ LABEL="gui/$(id -u)/com.douyin.notify"
 PLIST="$HOME/Library/LaunchAgents/com.douyin.notify.plist"
 
 mkdir -p "$HOME/Library/LaunchAgents"
-sed "s#/Users/liujiaming/Ai/project/RSSHub/native#$(pwd)#g" com.douyin.notify.plist > "$PLIST"
+sed "s#__RSSHUB_NATIVE_DIR__#$(pwd)#g" com.douyin.notify.plist > "$PLIST"
 chmod 644 "$PLIST"
 
 launchctl bootout "$LABEL" 2>/dev/null || true

@@ -1,270 +1,89 @@
-# RSSHub 本地实例（追踪指定社交账号 → 通知）
-
-**当前运行方式：Node 原生 + launchd（Docker 已停止，未卸载）**
-
-- 地址：`http://127.0.0.1:1200`
-- 内存：约 **100–190 MB**（Docker 方案是 493 MB）
-- 开机自启：是（launchd）
+<p align="center">
+<img src="https://docs.rsshub.app/img/logo.png" alt="RSSHub" width="100">
+</p>
+<h1 align="center">RSSHub</h1>
 
-## 目录结构
+> 🧡 Everything is RSSible
 
-```
-RSSHub/
-├── native/                    ← 【在用】Node 原生版
-│   ├── start.sh               启动脚本（环境变量都在这里）
-│   ├── manage.sh              服务管理：start/stop/restart/status/logs
-│   ├── rsshub.log             运行日志
-│   ├── rsshub.err.log         错误日志（崩溃看这个）
-│   └── node_modules/          rsshub 及依赖（383 MB 磁盘）
-├── docker-compose.yml         ← 已优化（方案 A），当前未运行
-├── docker-compose.split.yml   备选：轻量版 + 独立 browserless
-├── urls.txt                   追踪清单
-├── check.sh                   批量体检
-└── routes.md                  路由对照表
-```
+[![](https://img.shields.io/badge/dynamic/json?url=https://rsshub-analytics.diygod.workers.dev/&query=requests&color=F38020&label=requests&logo=cloudflare&style=flat-square&suffix=/month)](https://rsshub.app)
+[![docker publish](https://img.shields.io/docker/pulls/diygod/rsshub?label=docker%20pulls&logo=docker&style=flat-square)](https://hub.docker.com/r/diygod/rsshub)
+[![npm publish](https://img.shields.io/npm/dt/rsshub?label=npm%20downloads&logo=npm&style=flat-square)](https://www.npmjs.com/package/rsshub)
+[![test](https://img.shields.io/github/actions/workflow/status/DIYgod/RSSHub/test.yml?branch=master&label=test&logo=github&style=flat-square)](https://github.com/DIYgod/RSSHub/actions/workflows/test.yml?query=event%3Apush+branch%3Amaster)
+[![Test coverage](https://img.shields.io/codecov/c/github/DIYgod/RSSHub.svg?style=flat-square&logo=codecov)](https://app.codecov.io/gh/DIYgod/RSSHub/branch/master)
+[![Visitors](https://hitscounter.dev/api/hit?url=https%3A%2F%2Fgithub.com%2FDIYgod%2FRSSHub&label=RSS+lovers&icon=rss-fill&color=%23ff752e)](https://github.com/DIYgod/RSSHub)
 
-## 日常操作
+[![Telegram group](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.swo.moe%2Fstats%2Ftelegram%2Frsshub&query=count&color=2CA5E0&label=Telegram%20Group&logo=telegram&cacheSeconds=3600&style=flat-square)](https://t.me/rsshub) [![Telegram channel](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.swo.moe%2Fstats%2Ftelegram%2FawesomeRSSHub&query=count&color=2CA5E0&label=Telegram%20Channel&logo=telegram&cacheSeconds=3600&style=flat-square)](https://t.me/awesomeRSSHub) [![X (Twitter)](https://img.shields.io/badge/any_text-Follow-blue?color=2CA5E0&label=Twitter&logo=X&cacheSeconds=3600&style=flat-square)](https://x.com/intent/follow?screen_name=_RSSHub)
 
-```bash
-cd /Users/liujiaming/Ai/project/RSSHub/native
+<table>
+<tr>
+<td align="center" valign="top" colspan="2">
+<a href="https://folo.is/"><img src="https://github.com/user-attachments/assets/68c66528-8c79-4a8a-8e43-ade7d936ab80" alt="Folo" width="419"></a>
+<br>
+RSSHub pairs especially well with <a href="https://folo.is/">Folo</a>, an AI RSS reader for feed discovery and modern reading workflows. The project is also open source on <a href="https://github.com/RSSNext/Folo">GitHub</a>.
+</td>
+</tr>
+<tr>
+<td align="center" valign="top" width="50%">
+<a href="https://www.swiftproxy.net/?ref=diygod"><img src="https://docs.rsshub.app/img/sponsors/swiftproxy.png" alt="Swiftproxy" width="419"></a>
+<br>
+<a href="https://www.swiftproxy.net/?ref=diygod">Swiftproxy</a> provides 80M+ residential IPs across 220+ locations, helping users access geo-restricted websites and collect web data worldwide. Supports rotating and static residential proxies with HTTP(S)/SOCKS5. Get a free test and 10% off with code <code>PROXY90</code>.
+</td>
+<td align="center" valign="top" width="50%">
+<a href="https://www.rapidproxy.io/?ref=rsshub"><img src="https://github.com/user-attachments/assets/23b68f68-959c-4176-aa6c-ff3b2e4ebfdf" alt="RapidProxy" width="419"></a>
+<br>
+<a href="https://www.rapidproxy.io/?ref=rsshub">RapidProxy</a> offers reliable residential proxies for scraping and global data access, with 90M+ IPs across 200+ countries. Traffic never expires, starting at just $0.55/GB. <a href="https://www.rapidproxy.io/?ref=rsshub">try free now</a>
+</td>
+</tr>
+</table>
 
-npm install            # 首次运行：安装 rsshub 与 patchright
-./manage.sh status     # 看状态 + 健康 + 内存
-./manage.sh restart    # 重启
-./manage.sh stop       # 停止
-./manage.sh logs       # 跟踪日志
-```
+## Introduction
 
-体检所有订阅：
+RSSHub is the world's largest RSS network, consisting of over 5,000 global instances.
 
-```bash
-cd /Users/liujiaming/Ai/project/RSSHub && ./check.sh urls.txt
-```
+RSSHub delivers millions of contents aggregated from all kinds of sources, our vibrant open source community is ensuring the deliver of RSSHub's new routes, new features and bug fixes.
 
-## 加一个要追的账号
+[Documentation](https://docs.rsshub.app) | [Folo](https://folo.is/) | [Telegram Group](https://t.me/rsshub) | [Telegram Channel](https://t.me/awesomeRSSHub) | [X (Twitter)](https://x.com/intent/follow?screen_name=_RSSHub)
 
-1. 在 `routes.md` 查路由模板
-2. 替换参数，例如 `/bilibili/user/dynamic/2267573`
-3. 加进 `urls.txt`，跑 `./check.sh urls.txt` 确认有内容
-4. 把 `http://127.0.0.1:1200/xxx` 丢进 RSS 阅读器或机器人
+## Related Projects
 
-## 实测结果（2026-12-01，Node 原生版）
+- [Folo](https://folo.is/) | An AI RSS reader that works especially well with RSSHub. Source code: [GitHub](https://github.com/RSSNext/Folo).
+- [RSSHub Radar](https://github.com/DIYgod/RSSHub-Radar) | A browser extension that can help you quickly discover and subscribe to the RSS and RSSHub of current websites.
+- [RSSBud](https://github.com/Cay-Zhang/RSSBud) | RSSHub Radar for iOS platform, designed specifically for mobile ecosystem optimization.
+- [RSSAid](https://github.com/LeetaoGoooo/RSSAid) | RSSHub Radar for Android platform built with Flutter.
+- [DocSearch](https://github.com/Fatpandac/DocSearch) | Link RSSHub DocSearch into Raycast.
+- [Awesome RSSHub Routes](https://github.com/JackyST0/awesome-rsshub-routes) | Curated list of RSS feeds and RSSHub routes.
 
-| 路由 | 结果 | 耗时 |
-|---|---|---|
-| `/healthz` | ✅ | 即时 |
-| `/weibo/user/1195230310` | ✅ 10 条 | ~14s |
-| `/youtube/channel/...` | ✅ 30 条 | ~10s |
-| `/github/activity/DIYgod` | ✅ 26 条 | ~14s |
-| `/telegram/channel/awesomeRSSHub` | ✅ 20 条 | ~27s |
-| `/zhihu/people/activities/diygod` | ✅ 7 条 | 首次 74s，缓存后即时 |
-| `/bilibili/user/dynamic/2267573` | ⚠️ 间歇 503 | 触发风控后需冷却 |
+## Contribute
 
-### 两个常见现象（不是配置错误）
+We welcome all pull requests. Suggestions and feedback are also welcomed [here](https://github.com/DIYgod/RSSHub/issues).
 
-**1. 首次请求很慢**：知乎首次要拉起 Chrome 渲染，约 60–90 秒。之后走缓存很快。
-建议体检脚本用 `--max-time 180`，超时 60 秒会把正常请求误判为失败。
+Refer to [Quick Start](https://docs.rsshub.app/joinus/)
 
-**2. B 站间歇 503 `this route is empty`**：源站风控，等几分钟自愈。
-填 `BILIBILI_COOKIE_<uid>` 可显著改善。
+## Deployment
 
-## 与 Docker 方案的对比（实测）
+Deploy RSSHub with a single click on Hostinger – pre-configured and ready to run
 
-| | Docker（优化前） | Docker（方案 A） | **Node 原生** |
-|---|---|---|---|
-| 常驻内存 | 493 MB | 205 MB | **100–190 MB** |
-| 额外虚拟机开销 | 250 MB | 250 MB | **0** |
-| 磁盘 | 1.25 GB | 1.25 GB | 383 MB |
-| 开机自启 | ✅ | ✅ | ✅ launchd |
+[![Deploy on Hostinger](https://assets.hostinger.com/vps/deploy.svg)](https://www.hostg.xyz/aff_c?offer_id=48&aff_id=244128&url_id=6824)
 
-## 想切回 Docker
+Refer to [Deployment](https://docs.rsshub.app/deploy/)
 
-```bash
-open -a Docker && sleep 30
-cd /Users/liujiaming/Ai/project/RSSHub
-cd native && ./manage.sh stop          # 先释放 1200 端口
-cd .. && docker compose up -d
-```
+## Special Thanks
 
-`docker-compose.yml` 已经是优化版（直接 `node dist/index.mjs` + 堆限 256MB）。
+<div align="center">
 
-## 已知短板
+[![](https://opencollective.com/RSSHub/contributors.svg?width=890)](https://github.com/DIYgod/RSSHub/graphs/contributors)
 
-- **知乎依赖本机 Google Chrome**（`CHROMIUM_EXECUTABLE_PATH` 指向 `/Applications/Google Chrome.app`）。
-  好处是不用额外下载 150MB Chromium；代价是 Chrome 升级或路径变更时需同步改 `start.sh`。
-- **单进程**：没有多核水平扩展，同时来 5 个以上重路由请求会排队。
-- **缓存是内存型**（`CACHE_TYPE=memory`），重启后缓存清空、首次请求变慢。
-  想持久化可装 Redis 并改 `start.sh` 里的 `CACHE_TYPE=redis`。
-- **升级**：`cd native && npm i rsshub@latest && python3 tools/patch_timeout.py && ./manage.sh restart`
+Logo designer [sheldonrrr](https://dribbble.com/sheldonrrr)
 
-## 风控与安全
+[![](https://raw.githubusercontent.com/DIYgod/sponsors/main/sponsors.simple.svg)](https://github.com/DIYgod/sponsors)
 
-- 微博/B站有频控，`CACHE_EXPIRE` 目前 300 秒，别把轮询间隔设得比它短
-- `1200` 默认只监听本机（`LISTEN_INADDR_ANY=0`）；要公网必须在 `.env` 显式设为 `1`，并加 `ACCESS_KEY` + HTTPS + 限流
-- 小红书必须配 cookie（`XIAOHONGSHU_COOKIE`）；抖音路由可用，但必须使用 `native/start.sh` 中配置的 Windows Chrome UA
+<a href="https://www.cloudflare.com" target="_blank"><img height="50px" src="https://i.imgur.com/7Ph27Fq.png"></a>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<a href="https://www.netlify.com" target="_blank"><img height="40px" src="https://i.imgur.com/cU01915.png"></a>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<a href="https://1password.com" target="_blank"><img height="40px" src="https://i.imgur.com/a2XjflO.png"></a>
 
-## B站动态 → Telegram 推送（2026-12-05 新增）
+</div>
 
-**需求**：UID `504934876`（渤海小吏）的**动态**和**视频投稿**更新时推送到 Telegram 频道 `XinMing | notification`（@xm7_notification_bot）。
+## Author
 
-**架构**：launchd 常驻 Python 脚本 → 每 60s 轮询本地 RSSHub 的两个路由 → 检测新内容 → 跨源去重 → Telegram Bot API 推送。
+**RSSHub** © [DIYgod](https://github.com/DIYgod), Released under the [AGPL-3.0](./LICENSE) License.<br>
+Authored and maintained by DIYgod with help from contributors ([list](https://github.com/DIYgod/RSSHub/contributors)).
 
-**监控路由**：
-- `/bilibili/user/dynamic/504934876` — 动态
-- `/bilibili/user/video/504934876` — 视频投稿
-
-```bash
-cd native
-cp bili_config.example.json bili_config.json   # 首次运行后填写 Telegram 配置
-python3 bili_notify.py --once                  # 手动跑一次（初始化/调试）
-tail -f bili_notify.log         # 看推送日志
-
-./install_bili_notify.sh        # 安装/重载 launchd 服务
-./uninstall_bili_notify.sh      # 停止并移除服务
-launchctl print gui/$(id -u)/com.bili.notify | grep -E 'state|pid'  # 服务状态
-```
-
-### ➕ 手动添加其他 B站 UP主
-
-编辑 `native/bili_config.json`，在 `up_main` 数组里加一行即可：
-
-```json
-"up_main": [
-  { "uid": "504934876", "name": "渤海小吏", "routes": ["dynamic", "video"] },
-  { "uid": "另一个UP主的数字UID", "name": "UP主名字", "routes": ["dynamic", "video"] }
-]
-```
-
-- `uid`：空间页 `space.bilibili.com/数字` 里的数字
-- `name`：随便起，只用于推送消息里显示
-- `routes`：`dynamic`=动态，`video`=视频投稿；只想要一种就只写一个
-
-**当前已监控 18 个 UP主**（共 36 个 feed：动态+视频各 18）。
-
-**改完必须重启服务生效**：
-```bash
-launchctl kickstart -k gui/$(id -u)/com.bili.notify
-```
-
-新加的 UP主首次会只记录现有内容（不刷屏），之后有新内容才推送。
-
-**其他配置**也在 `bili_config.json`：`interval`（轮询秒数）、`telegram`（token/chat_id）、`rsshub_base`。
-
-### 🔁 跨源去重（2026-12-06 修复）
-
-**问题**：UP主投稿新视频时，同一条内容会同时出现在两个源里——
-- 「动态」源：一条视频投稿转发，`link` 是动态 ID（`t.bilibili.com/...`）
-- 「视频」源：原创投稿，`link` 是 BV 号（`bilibili.com/video/BV...`）
-
-两源的 `guid` 完全不同，早期版本会把它**推送两次**（实测 12-06 11:00「盯着也能被偷光」被推了 2 次）。
-
-**修复逻辑**：用媒体键 `UP主UID|BV号|标准化标题` 做跨源去重。
-- 同一条视频在动态+视频两源 → 合并成 1 条，**优先用视频源**（链接更直接）
-- 转发动态若标题不同（如「大家周末好～来看看新节目」）→ 标题不同则 key 不同，**独立保留**，不误合并
-- 已推送的媒体键持久化在 `bili_notify_state.json` 的 `pushed_media` 字段（限 1000 条），防止动态先推、视频后到再补推一次
-- BV 号从 `link`/`guid`/`description`/`enclosure` 里提取，正则 `BV[0-9A-Za-z]{10}`
-
-**验证方式**：把同一视频的动态+视频两条同时作为"新内容"喂进去，应只推送 1 条且来源为 video。
-
-**注意事项**：
-- **首次运行只记录不推送**：新加的 feed 首次只记录现有内容，避免把历史条目一次性刷屏。之后只推新内容。
-- **去重状态**：`bili_notify_state.json`（按 feed 分开保存，各最近 200 条指纹；另有 `pushed_media` 跨源去重键，最近 1000 条）。清空它 + 重启服务 = 重新初始化（所有 feed 都会重新记录不推送）。
-- **RSSHub 的坑**：`cookie.env` 里必须写 `BILIBILI_COOKIE_<uid>`（如 `BILIBILI_COOKIE_504934876`），全局 `BILIBILI_COOKIE` **不生效**。匿名请求会触发 `CaptchaError` 风控 503。
-- Cookie 过期时：Chrome 重新登录 B站 → `cd native/tools && ./make_env.sh` → 但注意 `make_env.sh` 只生成全局 `BILIBILI_COOKIE`，需手动把值复制成 `BILIBILI_COOKIE_504934876` 再重启 RSSHub。
-
-## 抖音作品 → Telegram 推送（2026-12-06 新增）
-
-**需求**：抖音创作者发布新作品时，推送到与 B 站相同的 Telegram 频道。
-
-**实现方式**：优先走本地 RSSHub 的 `/douyin/user/:uid` 路由，再检测新作品并推送。
-RSSHub 失败时才自动启动浏览器兜底（patchright + 本机 Chrome），打开创作者主页并
-捕获页面自身已签名的作品列表接口。
-
-> **关键配置**：RSSHub 抖音路由对浏览器 UA 很敏感。`native/start.sh` 已固定为
-> Windows Chrome UA；原先默认的 macOS UA 会返回空 JSON 或
-> `Blocked by ArgusSecurityPlugin`。修改后实测 `/douyin/user/:uid` 返回 200 和 19 条作品。
-
-**当前监控 8 个创作者**：
-
-- 梦莱加德
-- 如月初弦
-- 社恐呆里克
-- 老张是大佬
-- 何老师在发呆
-- 管家小葛
-- 无穷小亮的科普日常
-- 毒舌电影
-
-```bash
-cd native
-node douyin_notify.mjs --once --dry-run   # 只抓取、不推送
-node douyin_notify.mjs --once             # 手动跑一次
-tail -f douyin_notify.log                 # 看日志
-
-./install_douyin_notify.sh                # 安装/重载 launchd 服务
-./uninstall_douyin_notify.sh              # 停止并移除服务
-launchctl print gui/$(id -u)/com.douyin.notify | grep -E 'state|pid'
-```
-
-RSSHub 缓存命中时日志会显示数据源为 `RSSHub`；冷启动超时则自动切换浏览器兜底：
-
-```text
-💤 [梦莱加德] 无新作品（RSSHub，共 18 条）
-```
-
-### 添加抖音创作者
-
-编辑 `native/douyin_config.json`，在 `creators` 数组加一行：
-
-```json
-{
-  "sec_uid": "MS4wLjABAAAA...",
-  "name": "创作者名字"
-}
-```
-
-- `sec_uid`：打开创作者主页，URL 中 `https://www.douyin.com/user/` 后面的整段
-- `name`：只用于 Telegram 消息和日志显示
-- 改完执行 `./install_douyin_notify.sh` 重载服务
-
-首次运行时，脚本会记录当前首屏作品作为基线，不推送历史内容。
-之后只推送基线外的新作品。`max_post_age_seconds`（默认 30 天）用于过滤
-置顶作品在首页补位时带入的旧内容。
-
-### Telegram 配置与消息形式
-
-`douyin_config.json` 的 `telegram` 留空时，自动复用 `bili_config.json` 的
-`telegram.token/chat_id`，因此两个平台会推送到同一频道。也可用环境变量覆盖：
-
-```bash
-DOUYIN_TELEGRAM_BOT_TOKEN=... DOUYIN_TELEGRAM_CHAT_ID=... node douyin_notify.mjs --once
-```
-
-抖音页面不返回 Telegram 可识别的 Open Graph 元数据，所以链接不会自动生成预览卡片。
-推送改为 **发送封面图（`sendPhoto`）**：
-
-- 封面从 RSSHub description 中提取
-- RSSHub 没带封面时，用浏览器接口补齐
-- 图片消息附带文案、日期、点赞数和“查看作品 →”按钮
-- 封面下载或上传失败时自动降级为文字消息，不会漏推
-
-### 数据源与兜底
-
-- `use_rsshub: true`：优先请求 `rsshub_base/douyin/user/:sec_uid?limit=20`
-- RSSHub 请求失败、返回 0 条或内容无效时，才启动浏览器兜底
-- 浏览器兜底先走 PC 主页，再降级到移动分享页
-- 可用环境变量覆盖 RSSHub 地址：
-  `DOUYIN_RSSHUB_BASE=http://127.0.0.1:1200`
-- 如需强制使用浏览器兜底，把 `use_rsshub` 设为 `false`
-
-### 注意事项
-
-- 抖音风控较强，轮询间隔默认 **300 秒**，不要降到几十秒
-- RSSHub 失败后，浏览器兜底会自动刷新并降级到移动分享页；仍失败则等下一轮
-- 如需强制浏览器兜底走移动分享页，可设 `DOUYIN_FORCE_MOBILE=1`
-- 状态文件 `douyin_notify_state.json` 保存每人的 `seen/recent_ids/baseline_ids`；
-  清空后重启会重新初始化（不推送历史内容）
-- PC 首屏偶尔会在置顶作品后补一条 2023 年的旧作品，`baseline_ids` 会把它排除，
-  避免误推
-- 本机需要保留 Google Chrome；路径在 `douyin_config.json` 的
-  `browser.executable_path` 中配置
+> Blog [@DIYgod](https://diygod.cc) · GitHub [@DIYgod](https://github.com/DIYgod) · X (Twitter) [@DIYgod](https://x.com/DIYgod) · Telegram Channel [@awesomeDIYgod](https://t.me/awesomeDIYgod)

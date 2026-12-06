@@ -164,7 +164,7 @@
     "token": "",
     "chat_id": ""
   },
-  "interval": 60,
+  "interval": 300,
   "tags": {
     "_说明": "platform=平台标签；tag_alias 可按 uid 改 UP主标签；groups 可按 uid 分组追加标签（可选）。",
     "platform": "B站",

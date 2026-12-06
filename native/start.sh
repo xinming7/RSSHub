@@ -13,12 +13,18 @@ if [ -f cookie.env ]; then
   set +a
 fi
 
-# Load optional local overrides such as ACCESS_KEY from the repository root.
+# Load optional local overrides from the repository root without shell evaluation.
 if [ -f ../.env ]; then
-  set -a
-  # shellcheck disable=SC1091
-  . ../.env
-  set +a
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      ''|'#'*) continue ;;
+    esac
+    key=${line%%=*}
+    value=${line#*=}
+    case "$key" in
+      [A-Za-z_][A-Za-z0-9_]*) export "$key=$value" ;;
+    esac
+  done < ../.env
 fi
 
 # Install dependencies on first start; node_modules is intentionally ignored.
@@ -51,4 +57,4 @@ export NODE_OPTIONS='--max-old-space-size=512 --max-http-header-size=32768'
 # Reuse the locally installed Chrome instead of downloading Chromium.
 export CHROMIUM_EXECUTABLE_PATH='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 
-exec /opt/homebrew/bin/node node_modules/rsshub/dist-lib/magpie-server.mjs
+exec node node_modules/rsshub/dist-lib/magpie-server.mjs

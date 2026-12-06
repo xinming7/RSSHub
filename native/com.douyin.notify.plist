@@ -7,10 +7,10 @@
     <key>ProgramArguments</key>
     <array>
         <string>/opt/homebrew/bin/node</string>
-        <string>/Users/liujiaming/Ai/project/RSSHub/native/douyin_notify.mjs</string>
+        <string>__RSSHUB_NATIVE_DIR__/douyin_notify.mjs</string>
     </array>
     <key>WorkingDirectory</key>
-    <string>/Users/liujiaming/Ai/project/RSSHub/native</string>
+    <string>__RSSHUB_NATIVE_DIR__</string>
     <key>EnvironmentVariables</key>
     <dict>
         <key>DOUYIN_POLL_INTERVAL</key>
@@ -21,9 +21,9 @@
     <key>KeepAlive</key>
     <true/>
         <key>StandardOutPath</key>
-    <string>/Users/liujiaming/Ai/project/RSSHub/native/douyin_notify_stdout.log</string>
+    <string>__RSSHUB_NATIVE_DIR__/douyin_notify_stdout.log</string>
     <key>StandardErrorPath</key>
-    <string>/Users/liujiaming/Ai/project/RSSHub/native/douyin_notify_stderr.log</string>
+    <string>__RSSHUB_NATIVE_DIR__/douyin_notify_stderr.log</string>
     <key>ProcessType</key>
     <string>Background</string>
     <key>LowPriorityIO</key>
