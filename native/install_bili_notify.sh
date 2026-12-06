@@ -5,6 +5,12 @@ cd "$(dirname "$0")"
 LABEL="gui/$(id -u)/com.bili.notify"
 PLIST="$HOME/Library/LaunchAgents/com.bili.notify.plist"
 
+if [ ! -f bili_config.json ]; then
+  cp bili_config.example.json bili_config.json
+  chmod 600 bili_config.json
+  echo "Created bili_config.json from bili_config.example.json; configure Telegram before starting."
+fi
+
 mkdir -p "$HOME/Library/LaunchAgents"
 sed "s#__RSSHUB_NATIVE_DIR__#$(pwd)#g" com.bili.notify.plist > "$PLIST"
 chmod 644 "$PLIST"

@@ -28,6 +28,7 @@ RSSHub/
 ```bash
 cd /Users/liujiaming/Ai/project/RSSHub/native
 
+npm install            # 首次运行：安装 rsshub 与 patchright
 ./manage.sh status     # 看状态 + 健康 + 内存
 ./manage.sh restart    # 重启
 ./manage.sh stop       # 停止
@@ -114,7 +115,8 @@ cd .. && docker compose up -d
 
 ```bash
 cd native
-python3 bili_notify.py --once   # 手动跑一次（初始化/调试）
+cp bili_config.example.json bili_config.json   # 首次运行后填写 Telegram 配置
+python3 bili_notify.py --once                  # 手动跑一次（初始化/调试）
 tail -f bili_notify.log         # 看推送日志
 
 ./install_bili_notify.sh        # 安装/重载 launchd 服务

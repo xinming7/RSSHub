@@ -21,6 +21,12 @@ if [ -f ../.env ]; then
   set +a
 fi
 
+# Install dependencies on first start; node_modules is intentionally ignored.
+if [ ! -d node_modules/rsshub ]; then
+  echo "Installing native dependencies..." >&2
+  npm install --no-audit --no-fund
+fi
+
 # The browser-close timeout only works after patching the installed package.
 if ! python3 tools/patch_timeout.py; then
   echo "Failed to patch the RSSHub browser timeout; check native/tools/patch_timeout.py" >&2

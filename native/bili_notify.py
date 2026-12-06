@@ -35,6 +35,14 @@ def log(msg):
 
 
 def load_config():
+    if not CONFIG_FILE.exists():
+        example = BASE_DIR / "bili_config.example.json"
+        if example.exists():
+            CONFIG_FILE.write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
+            CONFIG_FILE.chmod(0o600)
+            log(f"Created {CONFIG_FILE.name} from {example.name}; configure Telegram before starting")
+        else:
+            raise FileNotFoundError(f"Missing {CONFIG_FILE.name} and {example.name}")
     return json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
 
 
