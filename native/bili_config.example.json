@@ -170,5 +170,7 @@
     "platform": "B站",
     "tag_alias": {},
     "groups": {}
-  }
+  },
+  "max_age_days": 7,
+  "max_push_per_round": 5
 }

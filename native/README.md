@@ -173,8 +173,10 @@ launchctl kickstart -k gui/$(id -u)/com.bili.notify
 **注意事项**：
 - **首次运行只记录不推送**：新加的 feed 首次只记录现有内容，避免把历史条目一次性刷屏。之后只推新内容。
 - **去重状态**：`bili_notify_state.json`（按 feed 分开保存，各最近 200 条指纹；另有 `pushed_media` 跨源去重键，最近 1000 条）。清空它 + 重启服务 = 重新初始化（所有 feed 都会重新记录不推送）。
+- **防止旧内容补发**：`bili_config.json` 的 `max_age_days`（默认 7 天）会跳过超过阈值的旧内容；设为 `0` 表示不限制。没有 `pubDate` 的条目仍按新内容处理。
+- **防止一次刷屏**：`max_push_per_round`（默认 5）限制单轮详细推送条数，多余条目合并成一条摘要，摘要发送成功后会标记为已处理，避免重复发送。
 - **RSSHub 的坑**：`cookie.env` 里必须写 `BILIBILI_COOKIE_<uid>`（如 `BILIBILI_COOKIE_504934876`），全局 `BILIBILI_COOKIE` **不生效**。匿名请求会触发 `CaptchaError` 风控 503。
-- Cookie 过期时：Chrome 重新登录 B站 → `cd native/tools && ./make_env.sh` → 但注意 `make_env.sh` 只生成全局 `BILIBILI_COOKIE`，需手动把值复制成 `BILIBILI_COOKIE_504934876` 再重启 RSSHub。
+- Cookie 过期时：Chrome 重新登录 B站 → `cd native/tools && ./make_env.sh` → 脚本会读取 `bili_config.json` 的 `up_main`，自动生成全部 `BILIBILI_COOKIE_<uid>`，然后重启 RSSHub。
 
 ## 抖音作品 → Telegram 推送（2026-12-06 新增）
 
