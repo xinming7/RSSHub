@@ -22,6 +22,31 @@ OUT="../cookie.env"
   v=$(python3 extract_cookies.py bilibili.com --raw 2>/dev/null)
   [ -n "$v" ] && printf "BILIBILI_COOKIE='%s'\n\n" "$v"
 
+  # Bilibili requires UID-scoped cookies: unknown UIDs fall back to a visitor cookie and get risk-controlled.
+  # Keep older manual variable names when present, and generate one for every monitored UID.
+  if [ -n "$v" ]; then
+    echo "# ===== 当前监控UP主的B站登录态（自动生成）====="
+    uids=$(python3 - <<'PYEOF'
+import json
+from pathlib import Path
+config = Path('../bili_config.json')
+if config.exists():
+    try:
+        for up in json.loads(config.read_text(encoding='utf-8')).get('up_main', []):
+            uid = str(up.get('uid', '')).strip()
+            if uid.isdigit():
+                print(uid)
+    except Exception:
+        pass
+PYEOF
+)
+    printf '%s\n' "$uids" | sort -u | while IFS= read -r uid; do
+      [ -n "$uid" ] || continue
+      printf "BILIBILI_COOKIE_%s='%s'\n" "$uid" "$v"
+    done
+    echo ""
+  fi
+
   v=$(python3 extract_cookies.py zhihu.com --raw 2>/dev/null)
   [ -n "$v" ] && printf "ZHIHU_COOKIES='%s'\n\n" "$v"
 

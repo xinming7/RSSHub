@@ -16,6 +16,8 @@ import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 BASE_DIR = Path(__file__).parent
@@ -97,6 +99,18 @@ def norm_title(t):
     return re.sub(r"\s+", "", t or "")
 
 
+def parse_timestamp(value):
+    if not value:
+        return None
+    try:
+        parsed = parsedate_to_datetime(value)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp()
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def parse_items(xml_bytes):
     root = ET.fromstring(xml_bytes)
     items = []
@@ -113,6 +127,7 @@ def parse_items(xml_bytes):
             "link": link.strip(),
             "desc": strip_html(desc)[:300],
             "bv": extract_bv(link, guid, desc, enclosure),
+            "pub_ts": parse_timestamp(item.findtext("pubDate")),
         })
     return items
 
@@ -278,11 +293,39 @@ def media_key(item):
 def check_once(state, cfg, feeds):
     pushed_media = list(dict.fromkeys(state.get("pushed_media", [])))
     pushed_media_set = set(pushed_media)
+    max_age_days = float(cfg.get("max_age_days", 7))
+    max_age_seconds = max_age_days * 24 * 60 * 60 if max_age_days > 0 else None
+    max_push = int(cfg.get("max_push_per_round", 5))
+    if max_push < 1:
+        max_push = 5
 
     # 1) Collect all candidates first.
     candidates = []
     for key, info in feeds.items():
         candidates.extend(collect_feed(state, key, info, cfg))
+
+    if not candidates:
+        return
+
+    # 1b) Ignore old items that only reappeared because the upstream list changed.
+    fresh = []
+    stale = []
+    unknown = []
+    for it in candidates:
+        if it.get("pub_ts") is None:
+            unknown.append(it)
+        elif max_age_seconds is None or time.time() - it["pub_ts"] <= max_age_seconds:
+            fresh.append(it)
+        else:
+            stale.append(it)
+    for it in stale:
+        fs = state["feeds"][it["_feed_key"]]
+        if it["fp"] not in fs["seen"]:
+            fs["seen"].append(it["fp"])
+        log(f"🕒 [{it['_source']}] 跳过旧内容（超过 {max_age_days:g} 天）: {it['title'][:50]}")
+    if stale:
+        save_state(state)
+    candidates = fresh + unknown
 
     if not candidates:
         return
@@ -302,6 +345,7 @@ def check_once(state, cfg, feeds):
             groups[mk].append(it)
 
     to_push = []
+    deferred = []
     skipped = 0
     for g in order:
         members = groups[g]
@@ -312,10 +356,15 @@ def check_once(state, cfg, feeds):
                 continue
             # Prefer the video route within the group.
             members.sort(key=lambda x: 0 if x["_route"] == "video" else 1)
-            to_push.append(members[0])
+            chosen = members[0]
             skipped += max(0, len(members) - 1)
         else:
-            to_push.append(members[0])
+            chosen = members[0]
+
+        if len(to_push) < max_push:
+            to_push.append(chosen)
+        else:
+            deferred.append(chosen)
 
     # 3) Deliver in collection order, roughly oldest to newest.
     sent = 0
@@ -333,14 +382,13 @@ def check_once(state, cfg, feeds):
         except Exception as e:
             log(f"❌ [{it['_source']}] 推送失败，下轮重试: {e}")
 
-    # 4) Mark only successfully delivered items as seen; keep failures retryable.
-    # Duplicate candidates from the same media group are also considered handled.
+    # Mark duplicate candidates from delivered media groups as handled.
     delivered.update(
         it["fp"]
         for it in candidates
         if media_key(it) in pushed_media_set
     )
-    for it in candidates:
+    for it in to_push:
         if it["fp"] not in delivered:
             continue
         fs = state["feeds"][it["_feed_key"]]
@@ -351,8 +399,33 @@ def check_once(state, cfg, feeds):
     state["pushed_media"] = pushed_media[-1000:]
     save_state(state)
 
-    if sent or skipped:
-        log(f"✅ 本轮推送 {sent} 条，跨源去重跳过 {skipped} 条")
+    if deferred:
+        summary_lines = [
+            f"📋 另有 {len(deferred)} 条本轮未推送（单轮上限 {max_push}）",
+            "",
+        ]
+        for it in deferred[:15]:
+            summary_lines.append(f"• {it['_source']}: {it['title'][:80]}")
+        if len(deferred) > 15:
+            summary_lines.append(f"• ……以及另外 {len(deferred) - 15} 条")
+        try:
+            send_telegram("\n".join(summary_lines), cfg)
+            log(f"📤 已发送积压摘要 {len(deferred)} 条")
+            for it in deferred:
+                fs = state["feeds"][it["_feed_key"]]
+                if it["fp"] not in fs["seen"]:
+                    fs["seen"].append(it["fp"])
+                mk = media_key(it)
+                if mk and mk not in pushed_media_set:
+                    pushed_media.append(mk)
+                    pushed_media_set.add(mk)
+            state["pushed_media"] = pushed_media[-1000:]
+            save_state(state)
+        except Exception as e:
+            log(f"❌ 积压摘要推送失败，下轮重试: {e}")
+
+    if sent or skipped or deferred or stale:
+        log(f"✅ 本轮推送 {sent} 条，跨源去重跳过 {skipped} 条，旧内容跳过 {len(stale)} 条，摘要 {len(deferred)} 条")
 
 
 def main():
