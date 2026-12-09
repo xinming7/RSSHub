@@ -11,6 +11,15 @@ services:
     restart: unless-stopped
     ports:
       - '127.0.0.1:1200:1200'
+    # Chromium uses /dev/shm for shared memory; the Docker default of 64MB is below
+    # the 1GB the browser expects and causes random renderer crashes.
+    shm_size: '1gb'
+    # Rotate logs so a long-running instance cannot fill the disk.
+    logging:
+      driver: local
+      options:
+        max-size: '10m'
+        max-file: '3'
     env_file:
       # Cookies and platform tokens live in .env.cookies (mode 600, git-ignored).
       # It is parsed before the generic .env, so keys there win on conflict.
@@ -49,6 +58,11 @@ services:
     command: ['redis-server', '--save', '', '--appendonly', 'no']
     volumes:
       - redis-data:/data
+    logging:
+      driver: local
+      options:
+        max-size: '10m'
+        max-file: '3'
     healthcheck:
       test: ['CMD', 'redis-cli', 'ping']
       interval: 30s
