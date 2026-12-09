@@ -56,4 +56,9 @@ PYEOF
 
 chmod 600 "$OUT"
 echo "Generated $OUT ($(wc -c < "$OUT" | tr -d ' ') bytes)"
+
+# Mirror the same keys to the repository root for Docker Compose (`env_file`, mode 600).
+COMPOSE_ENV="../../.env.cookies"
+install -m 600 "$OUT" "$COMPOSE_ENV"
+echo "Mirrored to $COMPOSE_ENV"
 grep -oE '^[A-Z_]+=' "$OUT" | tr -d '='

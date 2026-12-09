@@ -45,6 +45,7 @@ yarn-error.log
 
 # Local RSSHub deployment files
 .env
+.env.cookies
 native/bili_config.json
 native/*_state.json
 native/__pycache__/

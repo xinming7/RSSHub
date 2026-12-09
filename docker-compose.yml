@@ -12,17 +12,25 @@ services:
     ports:
       - '127.0.0.1:1200:1200'
     env_file:
+      # Cookies and platform tokens live in .env.cookies (mode 600, git-ignored).
+      # It is parsed before the generic .env, so keys there win on conflict.
+      - path: .env.cookies
+        required: false
       - path: .env
         required: false
     environment:
       NODE_ENV: production
       TZ: Asia/Shanghai
-      # Cap the V8 heap; 256MB is sufficient for normal and browser-rendered routes.
-      NODE_OPTIONS: '--max-old-space-size=256 --max-http-header-size=32768'
+      # Cap the V8 heap. 256MB OOM-crashed on YouTube/Instagram routes in testing;
+      # 512MB matches the native launcher and leaves headroom for concurrent renders.
+      NODE_OPTIONS: '--max-old-space-size=512 --max-http-header-size=32768'
       CACHE_TYPE: redis
       REDIS_URL: 'redis://redis:6379/'
       CACHE_EXPIRE: '300'
       REQUEST_RETRY: '2'
+      # Route-level upstream timeout. First renders of Zhihu/Xiaohongshu take 60-90s;
+      # the RSSHub default of 30000ms cuts them off.
+      REQUEST_TIMEOUT: '120000'
       # The bundled image includes Chromium; use local launch instead of CDP.
       # Leave PLAYWRIGHT_CDP_ENDPOINT unset.
     healthcheck:
