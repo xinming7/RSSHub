@@ -1,18 +1,21 @@
-# Current setup: RSSHub with bundled Chromium; no browserless service is needed.
+# Current setup: lightweight RSSHub with no bundled browser.
 # Start: docker compose up -d
-# Uses about 400MB more memory than lightweight + browserless, with one fewer component.
-# To use lightweight + standalone browser, switch to docker-compose.split.yml.
+# Chromium-backed routes (Xiaohongshu, Douyin) return 503 because no browser is
+# available. Every other route works. To restore them, either switch the image
+# back to diygod/rsshub:chromium-bundled, or use lightweight + standalone
+# browser via docker-compose.split.yml.
 services:
   rsshub:
-    image: diygod/rsshub:chromium-bundled
+    image: diygod/rsshub
     container_name: rsshub
     # Skip the image wrapper (`npm run start`, about 164MB extra) and run node directly.
     command: ['node', 'dist/index.mjs']
     restart: unless-stopped
     ports:
       - '127.0.0.1:1200:1200'
-    # Chromium uses /dev/shm for shared memory; the Docker default of 64MB is below
-    # the 1GB the browser expects and causes random renderer crashes.
+    # Chromium uses /dev/shm for shared memory and needs 1GB; the Docker default
+    # of 64MB crashes renderers. Unused by this image but kept so switching back
+    # to a browser image does not reintroduce the crash.
     shm_size: '1gb'
     # Rotate logs so a long-running instance cannot fill the disk.
     logging:
@@ -40,8 +43,9 @@ services:
       # Route-level upstream timeout. First renders of Zhihu/Xiaohongshu take 60-90s;
       # the RSSHub default of 30000ms cuts them off.
       REQUEST_TIMEOUT: '120000'
-      # The bundled image includes Chromium; use local launch instead of CDP.
-      # Leave PLAYWRIGHT_CDP_ENDPOINT unset.
+      # This image has no browser, so there is nothing to point at: leave
+      # PLAYWRIGHT_CDP_ENDPOINT unset. Browser routes fail fast rather than
+      # waiting on a CDP handshake.
     healthcheck:
       test: ['CMD', 'curl', '-f', 'http://localhost:1200/healthz']
       interval: 30s
