@@ -32,9 +32,8 @@ in `docker-compose.yml` as a launch parameter.
 
 Upstream runs three services — lightweight `diygod/rsshub`, a separate
 `ghcr.io/browserless/chromium`, and Redis — wired through
-`PLAYWRIGHT_CDP_ENDPOINT`. This deployment collapses that into two: the
-`chromium-bundled` image launches its own browser, so there is no browserless
-service and no CDP endpoint.
+`PLAYWRIGHT_CDP_ENDPOINT`. This deployment runs two: the same RSSHub image with
+no browser service at all.
 
 | | upstream | here |
 |---|---|---|
@@ -45,9 +44,10 @@ service and no CDP endpoint.
 | `restart` | `always` | `unless-stopped` |
 | Redis | default persistence | `--save '' --appendonly no` (cache only) |
 
-The image is now the same lightweight one upstream uses. The difference is that
-upstream pairs it with a `browserless` service, while this deployment runs it
-alone and accepts the loss of browser-backed routes.
+The image is the same lightweight one upstream uses, pinned to a revision (see
+below). The difference is that upstream pairs it with a `browserless` service,
+while this deployment runs it alone and accepts the loss of browser-backed
+routes.
 
 ### Settings versus the image defaults
 
@@ -65,6 +65,62 @@ alone and accepts the loss of browser-backed routes.
 
 `REQUEST_RETRY: 2` and `CACHE_EXPIRE: 300` are written out but equal the
 RSSHub defaults, so they change nothing.
+
+### Image versions are pinned, not rolling
+
+Both images used to follow rolling tags, and that bit once: `diygod/rsshub`
+was pulled again in the background, `:latest` moved to a newer build, and the
+running container's image lost its tag entirely — `docker ps` showed a bare
+image ID and there was nothing in git to explain it. Nothing was broken, but
+the running build had silently changed.
+
+| Service | Pinned to | Why this form |
+|---|---|---|
+| `rsshub` | `diygod/rsshub:a1c026c7ae0f...` | Revision tag. Upstream never republishes these, so it names exactly one build. Date tags do get republished — `2026-12-09` points at a *different* build than the one this started from. |
+| `redis` | `redis:8-alpine` | Locks the major version but still takes 8.x patches. |
+
+Pinning has a cost: route fixes stop arriving on their own. RSSHub routes break
+whenever a target site changes, so this needs a deliberate upgrade habit rather
+than a blind `docker compose pull`.
+
+#### Upgrading
+
+```bash
+# 1. Find the current upstream release
+curl -s 'https://hub.docker.com/v2/repositories/diygod/rsshub/tags?page_size=20' \
+  | python3 -c 'import json,sys; [print(t["name"], t["last_updated"]) for t in json.load(sys.stdin)["results"]]'
+
+# 2. Check the new build before touching the live container.
+#    Do NOT use --env-file here: `docker run` keeps the single quotes in
+#    .env.cookies while Compose strips them, which makes Zhihu return 403.
+COOK=$(python3 -c "
+for line in open('.env.cookies'):
+    if line.startswith('ZHIHU_COOKIES='):
+        print(line.split('=', 1)[1].strip().strip(chr(39)))
+")
+docker run -d --name rh-verify -p 127.0.0.1:1211:1200 \
+  -e "ZHIHU_COOKIES=$COOK" -e CACHE_TYPE=memory \
+  -e REQUEST_TIMEOUT=120000 -e NODE_OPTIONS='--max-old-space-size=512' \
+  diygod/rsshub:<new-revision> node dist/index.mjs
+
+# 3. Point check.sh at it and compare with the live instance
+#    (BASE is the second positional argument, not an environment variable)
+./check.sh urls.txt http://127.0.0.1:1211
+docker rm -f rh-verify
+
+# 4. Only after it passes, change the image line, then
+docker compose up -d
+```
+
+Rolling back is a one-liner if a pinned build turns out to be worse:
+
+```bash
+docker tag rsshub-rollback:2026-12-09 diygod/rsshub:<bad-revision>
+docker compose up -d --force-recreate rsshub
+```
+
+The `rsshub-rollback:*` tags point at the builds this deployment has run; keep
+them out of `docker image prune`.
 
 ### Why the heap cap is 512 and not 256
 
@@ -154,11 +210,11 @@ Everything except Xiaohongshu and Douyin works. Those two fail immediately with
 `Executable doesn't exist`, not after a timeout, since there is no CDP endpoint
 to wait on.
 
-Zhihu is inconsistent for an unrelated reason: the route intermittently gets a
-403 from the API even though the same cookie returns 200 to a direct `curl`, and
-the bundled image fails the same way. Cached responses can mask this for a few
-minutes. That predates the image switch and is not caused by the missing
-browser.
+Zhihu works under Compose. A 403 in a hand-rolled test container usually means
+the cookie was passed with `docker run --env-file`, which preserves the single
+quotes in `.env.cookies` and invalidates the signed request. See the note in
+"Upgrading" and the Known gaps section. Compose strips those quotes, so it is
+unaffected.
 
 Cost, same route set:
 
@@ -172,6 +228,7 @@ Cost, same route set:
 Either put the browser back inside the image:
 
 ```yaml
+    # replace the pinned revision with a bundled tag
     image: diygod/rsshub:chromium-bundled
 ```
 
@@ -198,10 +255,11 @@ memory; the second adds a service but lets the browser restart independently.
 - **Xiaohongshu also rate-limits quickly.** Even with a browser, fetching the
   full feed once puts it in a cooldown for tens of minutes; repeat requests then
   return 503 from a native install too. That part is the source site.
-- **Zhihu is flaky.** The activities route sometimes gets 403 from the API or
-  returns an empty payload, while the same cookie succeeds via direct `curl`.
-  Redis can serve a stale copy for a few minutes and hide it. Present on both
-  images and under native, so it is not a Docker issue.
+- **Zhihu looks flaky in ad-hoc containers.** `docker run --env-file` keeps the
+  single quotes around values in `.env.cookies`, while Compose strips them. A
+  quoted `ZHIHU_COOKIES` makes the signed API request return 403, which looks
+  exactly like a version regression. Compose is unaffected. When testing a new
+  image with `docker run`, pass cookies with a bare `-e` as shown above.
 
 ## Switching back to native
 

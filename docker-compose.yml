@@ -6,7 +6,11 @@
 # browser via docker-compose.split.yml.
 services:
   rsshub:
-    image: diygod/rsshub
+    # Pinned to the upstream revision rather than :latest. Rolling tags let a
+    # background pull swap the image with no commit to show for it, which is how
+    # this container ended up running an untagged image. Revision tags are never
+    # republished, so this line means exactly one build. See DOCKER.md.
+    image: diygod/rsshub:a1c026c7ae0f2ca4b8fc1c164d4ba5d05ee24d0d
     container_name: rsshub
     # Skip the image wrapper (`npm run start`, about 164MB extra) and run node directly.
     command: ['node', 'dist/index.mjs']
@@ -56,7 +60,10 @@ services:
         condition: service_healthy
 
   redis:
-    image: redis:alpine
+    # Pinned to the 8.x series. `redis:alpine` follows the newest major release,
+    # and a silent major bump would only surface as cache misses: RSSHub logs the
+    # failure but keeps serving, so healthz stays green either way.
+    image: redis:8-alpine
     container_name: rsshub-redis
     restart: unless-stopped
     command: ['redis-server', '--save', '', '--appendonly', 'no']
