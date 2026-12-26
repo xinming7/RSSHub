@@ -1,89 +1,150 @@
 # Docker deployment
 
-Local single-host deployment: one lightweight RSSHub container (no browser)
-plus Redis for the route cache. `native/` holds an alternative Node + launchd
-setup on macOS; the two are mutually exclusive because both bind
-`127.0.0.1:1200`.
+Local Docker Compose stack with four services; three start by default:
 
-The image ships no browser, so browser-backed routes (Xiaohongshu, Douyin)
-return 503. See [Running without Chromium](#running-without-chromium) for the
-measured breakdown, and [Restoring a browser](#restoring-a-browser) to switch
-back.
+| Service | Responsibility |
+|---|---|
+| `rsshub-feed-service` | Upstream RSSHub routes, exposed on port `1200` |
+| `rsshub-cache` | Redis cache for RSSHub |
+| `bilibili-telegram-notifier` | Polls Bilibili routes and sends Telegram updates |
+| `douyin-telegram-notifier` | Optional; polls Douyin routes with an in-container Chromium fallback |
+
+The RSSHub image is the unmodified upstream lightweight image. It has no browser,
+so browser-backed RSSHub routes still return `503`; the Douyin notifier carries
+its own Chromium and does not depend on the RSSHub image for browser fallback.
+`native/` remains the host-native alternative and shares configuration/state with
+the notifier containers.
 
 ```bash
-docker compose up -d      # start
-docker compose ps         # status
-docker compose logs -f    # follow logs
-docker compose down       # stop (keeps the redis volume)
+docker compose up -d --build   # start the default stack
+docker compose ps              # status
+docker compose logs -f         # follow all logs
+docker compose down            # stop (keeps the cache volume)
 ```
 
 Health: <http://127.0.0.1:1200/healthz>. Batch-check the tracked routes with
 `./check.sh urls.txt`.
 
-## What differs from the upstream image and compose file
+## Service names
+
+Service and container names intentionally describe their role:
+
+- `rsshub-feed-service` serves feeds.
+- `rsshub-cache` stores transient cache data.
+- `bilibili-telegram-notifier` handles Bilibili notifications.
+- `douyin-telegram-notifier` handles Douyin notifications and is disabled by
+  default through the `douyin` Compose profile.
+- `rsshub-browser` is the optional shared browser sidecar in
+  `docker-compose.split.yml`.
+
+## Enabling and disabling Douyin notifications
+
+Douyin notifications are disabled by default because the browser fallback is
+memory-heavy. The container, image, configuration, and state are retained.
+
+Start only the Douyin notifier when needed:
+
+```bash
+docker compose --profile douyin up -d douyin-telegram-notifier
+```
+
+Stop it again without deleting anything:
+
+```bash
+docker compose stop douyin-telegram-notifier
+```
+
+A normal `docker compose up -d` does not start the Douyin service.
+
+## Notifier configuration and state
+
+The notifier containers bind-mount `./native` at `/config`. They read the same
+files as the native services:
+
+- `native/bili_config.json`
+- `native/bili_notify_state.json`
+- `native/douyin_config.json`
+- `native/douyin_notify_state.json`
+
+This keeps an existing deployment's deduplication state intact when switching
+from launchd to Compose. Do not run the native launchd notifiers and their
+container counterparts at the same time, or both may process the same update.
+The notifiers also use a shared lease directory (`.bili_notify.lease` or
+`.douyin_notify.lease`) during each poll. A second process skips the round
+instead of sending the same item. Do not remove a live lease manually. It
+expires after 10 minutes without a heartbeat.
+
+The containers receive RSSHub's internal address through:
+
+- `BILI_RSSHUB_BASE=http://rsshub-feed-service:1200`
+- `DOUYIN_RSSHUB_BASE=http://rsshub-feed-service:1200`
+
+`ACCESS_KEY` comes from `.env` and is passed to both notifiers.
+
+## Telegram delivery through Apprise
+
+The Bilibili notifier can hand messages to an Apprise API gateway instead of
+calling the Telegram Bot API itself. The token then lives in one place, and
+extra channels can be added without touching the notifier.
+
+Compose sets `BILI_APPRISE_URL=http://host.docker.internal:8000/notify/tg`.
+Inside a container, `127.0.0.1` points at the container itself, so the host
+gateway must be reached through `host.docker.internal`.
+
+Setting `BILI_APPRISE_URL` to an empty string, or leaving
+`apprise.notify_url` blank in `native/bili_config.json`, falls back to the old
+direct Telegram path using `telegram.token` / `telegram.chat_id`.
+
+The gateway must already hold a saved configuration for the `tg` key:
+
+```bash
+curl -X POST http://127.0.0.1:8000/add/tg \
+  --data-urlencode 'urls=tgram://<bot_token>/<chat_id>/?preview=yes'
+```
+
+`preview=yes` keeps link previews, matching the previous
+`disable_web_page_preview=false` behaviour. Verify with `curl -s
+http://127.0.0.1:8000/status`; `can_write_config` must be `true`.
+
+## What differs from the upstream image
 
 The image is the unmodified upstream build. The container filesystem is
-untouched too: `docker diff rsshub` shows only runtime artifacts (Chromium
-profile, font cache, app logs), `/app/dist` still carries the stock 30s browser
-close timeout, and nothing is bind-mounted over `/app`. Every difference lives
-in `docker-compose.yml` as a launch parameter.
-
-### Topology versus the upstream `docker-compose.yml`
-
-Upstream runs three services — lightweight `diygod/rsshub`, a separate
-`ghcr.io/browserless/chromium`, and Redis — wired through
-`PLAYWRIGHT_CDP_ENDPOINT`. This deployment runs two: the same RSSHub image with
-no browser service at all.
-
-| | upstream | here |
-|---|---|---|
-| RSSHub image | `diygod/rsshub` | `diygod/rsshub` (same) |
-| Browser | separate `browserless` over CDP | none |
-| `PLAYWRIGHT_CDP_ENDPOINT` | required | deliberately unset |
-| Published port | `1200:1200` (all interfaces) | `127.0.0.1:1200:1200` |
-| `restart` | `always` | `unless-stopped` |
-| Redis | default persistence | `--save '' --appendonly no` (cache only) |
-
-The image is the same lightweight one upstream uses, pinned to a revision (see
-below). The difference is that upstream pairs it with a `browserless` service,
-while this deployment runs it alone and accepts the loss of browser-backed
-routes.
+untouched too: `docker diff rsshub-feed-service` shows only runtime artifacts
+such as Chromium profile data and app logs. Nothing is bind-mounted over `/app`.
+Every RSSHub difference lives in `docker-compose.yml` as a launch parameter.
 
 ### Settings versus the image defaults
 
 | Setting | Image default | Here | Why |
 |---|---|---|---|
 | `CMD` | `npm run start` | `node dist/index.mjs` | Skips the npm wrapper, ~164MB less RSS |
-| `NODE_OPTIONS` | unset (Node auto-sizes, 2144MB in this VM) | `--max-old-space-size=512 --max-http-header-size=32768` | Caps the heap; sees below |
-| `REQUEST_TIMEOUT` | 30000 | 120000 | First Zhihu/Xiaohongshu renders take 60-90s |
+| `NODE_OPTIONS` | unset | `--max-old-space-size=512 --max-http-header-size=32768` | Caps the heap |
+| `REQUEST_TIMEOUT` | 30000 | 120000 | Slow first renders need more time |
 | `CACHE_TYPE` | memory | redis | Cache survives container restarts |
-| `shm_size` | 64MB | 1GB | Unused now; kept so switching back to a browser image is safe |
+| `shm_size` | 64MB | 1GB | Safe for browser switching |
 | `logging` | unlimited | `local`, `10m` × 3 | 30MB cap per container |
-| `ports` | container 1200 | bound to loopback only | Not exposed on the LAN |
-| `NODE_ENV`, `TZ` | production, Asia/Shanghai | same | No change |
-| `LD_PRELOAD`, `ENTRYPOINT`, `WORKDIR` | libjemalloc, `dumb-init --`, `/app` | not overridden | No change |
-
-`REQUEST_RETRY: 2` and `CACHE_EXPIRE: 300` are written out but equal the
-RSSHub defaults, so they change nothing.
+| `ports` | container 1200 | `0.0.0.0:1200` | LAN access, protected by `ACCESS_KEY` |
 
 ### Image versions are pinned, not rolling
 
-Both images used to follow rolling tags, and that bit once: `diygod/rsshub`
-was pulled again in the background, `:latest` moved to a newer build, and the
-running container's image lost its tag entirely — `docker ps` showed a bare
-image ID and there was nothing in git to explain it. Nothing was broken, but
-the running build had silently changed.
+The RSSHub image is pinned to a revision tag:
 
-| Service | Pinned to | Why this form |
-|---|---|---|
-| `rsshub` | `diygod/rsshub:a1c026c7ae0f...` | Revision tag. Upstream never republishes these, so it names exactly one build. Date tags do get republished — `2026-12-09` points at a *different* build than the one this started from. |
-| `redis` | `redis:8-alpine` | Locks the major version but still takes 8.x patches. |
+```text
+diygod/rsshub:a1c026c7ae0f2ca4b8fc1c164d4ba5d05ee24d0d
+```
+
+The notifier images are built locally and tagged:
+
+```text
+rsshub-local/bilibili-telegram-notifier:2026.12.13
+rsshub-local/douyin-telegram-notifier:2026.12.13
+```
 
 Pinning has a cost: route fixes stop arriving on their own. RSSHub routes break
-whenever a target site changes, so this needs a deliberate upgrade habit rather
+whenever a target site changes, so upgrades need a deliberate process rather
 than a blind `docker compose pull`.
 
-#### Upgrading
+#### Upgrading RSSHub
 
 ```bash
 # 1. Find the current upstream release
@@ -91,8 +152,8 @@ curl -s 'https://hub.docker.com/v2/repositories/diygod/rsshub/tags?page_size=20'
   | python3 -c 'import json,sys; [print(t["name"], t["last_updated"]) for t in json.load(sys.stdin)["results"]]'
 
 # 2. Check the new build before touching the live container.
-#    Do NOT use --env-file here: `docker run` keeps the single quotes in
-#    .env.cookies while Compose strips them, which makes Zhihu return 403.
+#    Do NOT use --env-file here: docker run keeps single quotes in .env.cookies
+#    while Compose strips them.
 COOK=$(python3 -c "
 for line in open('.env.cookies'):
     if line.startswith('ZHIHU_COOKIES='):
@@ -101,66 +162,42 @@ for line in open('.env.cookies'):
 docker run -d --name rh-verify -p 127.0.0.1:1211:1200 \
   -e "ZHIHU_COOKIES=$COOK" -e CACHE_TYPE=memory \
   -e REQUEST_TIMEOUT=120000 -e NODE_OPTIONS='--max-old-space-size=512' \
-  diygod/rsshub:<new-revision> node dist/index.mjs
+  diygod/rsshub:<new-revision>
 
-# 3. Point check.sh at it and compare with the live instance
-#    (BASE is the second positional argument, not an environment variable)
-./check.sh urls.txt http://127.0.0.1:1211
-docker rm -f rh-verify
-
-# 4. Only after it passes, change the image line, then
-docker compose up -d
+# 3. Update the image line in docker-compose.yml, then recreate.
+docker compose up -d --no-deps rsshub-feed-service
 ```
 
-Rolling back is a one-liner if a pinned build turns out to be worse:
+#### Upgrading notifier images
 
 ```bash
-docker tag rsshub-rollback:2026-12-09 diygod/rsshub:<bad-revision>
-docker compose up -d --force-recreate rsshub
+docker compose build bilibili-telegram-notifier douyin-telegram-notifier
+docker compose up -d --no-deps bilibili-telegram-notifier douyin-telegram-notifier
 ```
 
-The `rsshub-rollback:*` tags point at the builds this deployment has run; keep
-them out of `docker image prune`.
+If you update a notifier source file under `containers/`, rebuild the
+corresponding image. The container does not execute files from the bind-mounted
+`native/` directory except configuration and state.
 
-### Why the heap cap is 512 and not 256
+## Switching from native to Docker
 
-`--max-old-space-size` limits the old generation only; the real
-`heap_size_limit` is roughly 96-110MB higher. Measured in this image:
+Keep only one notifier owner. Stop the native launchd jobs before recreating
+the containers:
 
-| `--max-old-space-size` | `heap_size_limit` |
-|---|---|
-| unset | 2144MB |
-| 256 | 352MB |
-| 512 | 608MB |
-| 1024 | 1120MB |
-
-At 256 the container died on the YouTube route:
-
-```
-Incremental Mark-Compact 254.1 (257.3) -> 252.1 (255.6) MB
-FATAL ERROR: Ineffective mark-compacts near heap limit
-Allocation failed - JavaScript heap out of memory
+```bash
+cd native
+./uninstall_bili_notify.sh
+./uninstall_douyin_notify.sh
+cd ..
+docker compose up -d --no-deps --force-recreate bilibili-telegram-notifier
 ```
 
-`restart: unless-stopped` silently brought it back, so the only visible symptom
-was failed requests. 512 matches the native launcher and has held steady since.
-Peak observed memory was roughly 780MB with Chromium resident; the current
-lightweight image sits around 333MB.
+The Bilibili container is enabled by default. Start the Douyin container only
+when it is needed:
 
-### Deliberately not changed
-
-- **No UA override.** Pinning a Windows UA sets `config.isDefaultUA = false`,
-  which disables RSSHub's per-request UA generation. Every Instagram request
-  then returned 404 while Douyin failed identically with and without it. Leave
-  `UA` unset.
-- **No browser close-timeout patch.** Upstream hardcodes a 30s auto-close.
-  With no browser in the image this is moot, and it was already the right call
-  before: Zhihu, Douyin and Bilibili pass explicit `closeTimeout` values (0 or
-  90s), so only Xiaohongshu's `util.ts` ever used the 30s default.
-- **No bind mounts.** Cookies arrive through `env_file`, not a mount. Mounting
-  a file at `/app/.env` would shadow image-provided settings; on the arm64
-  chromium-bundled image that file carries
-  `CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium`.
+```bash
+docker compose --profile douyin up -d douyin-telegram-notifier
+```
 
 ## Cookies
 
@@ -169,7 +206,7 @@ git-ignored, parsed ahead of `.env` so its keys win on conflict.
 
 ```bash
 cd native/tools && ./make_env.sh    # read cookies from local Chrome, mirror to .env.cookies
-cd ../.. && docker compose up -d --force-recreate rsshub
+cd ../.. && docker compose up -d --force-recreate rsshub-feed-service
 ```
 
 The generator writes `native/cookie.env` and then installs an identical copy to
@@ -180,8 +217,7 @@ empty feed, re-run the generator and recreate the container.
 
 ## Running without Chromium
 
-This is the current deployment. The lightweight `diygod/rsshub` image ships no
-browser at all:
+The lightweight `diygod/rsshub` image ships no browser at all:
 
 ```
 $ node -e 'import("patchright").then(...)'
@@ -236,8 +272,7 @@ Or keep this image and add a browserless sidecar —
 `docker-compose.split.yml` already wires that up:
 
 ```bash
-docker compose down
-docker compose -f docker-compose.split.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.split.yml up -d
 ```
 
 Both options make Xiaohongshu and Douyin work again. The first costs ~445MB more
@@ -250,8 +285,9 @@ memory; the second adds a service but lets the browser restart independently.
   the container, which grow unbounded (28K after one day at default level).
 - **No memory/CPU limits.** `Memory=0`, `NanoCpus=0`: the container may use the
   whole Docker VM. Fine for a single-user box, not for a shared host.
-- **Xiaohongshu and Douyin are unavailable.** Both need a real browser, which
-  this image does not have. See "Restoring a browser" above.
+- **RSSHub browser routes are unavailable.** Xiaohongshu and the RSSHub
+  Douyin route need a browser, which the lightweight feed image does not have.
+  The separate Douyin notifier has its own Chromium fallback.
 - **Xiaohongshu also rate-limits quickly.** Even with a browser, fetching the
   full feed once puts it in a cooldown for tens of minutes; repeat requests then
   return 503 from a native install too. That part is the source site.
@@ -267,7 +303,10 @@ memory; the second adds a service but lets the browser restart independently.
 cd /path/to/RSSHub
 docker compose down
 launchctl enable gui/$(id -u)/com.rsshub.native
+launchctl bootout gui/$(id -u)/com.bili.notify 2>/dev/null || true
+launchctl bootout gui/$(id -u)/com.douyin.notify 2>/dev/null || true
 cd native && ./manage.sh start
+./install_bili_notify.sh
 ```
 
 Both bind `127.0.0.1:1200`, so stop one before starting the other.

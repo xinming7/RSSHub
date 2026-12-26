@@ -4,7 +4,7 @@ This guide documents the local macOS + launchd deployment. The upstream RSSHub l
 
 ## Local instance: tracked social accounts -> notifications
 
-**当前运行方式：Node 原生 + launchd（Docker 已停止，未卸载）**
+**当前支持两种方式：Docker Compose（推荐）或 Node 原生 + launchd。不要同时运行，二者都会绑定 1200 端口并可能重复推送。**
 
 - 地址：`http://127.0.0.1:1200`
 - 内存：约 **100–190 MB**（Docker 方案是 493 MB）
@@ -14,20 +14,36 @@ This guide documents the local macOS + launchd deployment. The upstream RSSHub l
 
 ```
 RSSHub/
-├── native/                    ← 【在用】Node 原生版
+├── native/                    ← 原生配置、状态与 launchd 脚本
 │   ├── start.sh               launch script (environment variables live here)
 │   ├── manage.sh              服务管理：start/stop/restart/status/logs
 │   ├── rsshub.log             运行日志
 │   ├── rsshub.err.log         错误日志（崩溃看这个）
 │   └── node_modules/          rsshub 及依赖（383 MB 磁盘）
-├── docker-compose.yml         ← 已优化（方案 A），当前未运行
-├── docker-compose.split.yml   备选：轻量版 + 独立 browserless
+├── docker-compose.yml         ← 推荐：RSSHub + 两个 Telegram 通知容器
+├── docker-compose.split.yml   可选：为 RSSHub 增加共享 browserless
 ├── urls.txt                   追踪清单
 ├── check.sh                   批量体检
 └── routes.md                  路由对照表
 ```
 
 ## 日常操作
+
+Docker Compose 方式（抖音通知默认停用）：
+
+```bash
+cd /path/to/RSSHub
+docker compose up -d --build
+docker compose ps
+docker compose logs -f bilibili-telegram-notifier
+
+# 需要时再启用抖音通知
+docker compose --profile douyin up -d douyin-telegram-notifier
+# 再次停用但不删除
+docker compose stop douyin-telegram-notifier
+```
+
+原生方式：
 
 ```bash
 cd /path/to/RSSHub/native
@@ -81,16 +97,23 @@ cd /path/to/RSSHub && ./check.sh urls.txt
 | 磁盘 | 1.25 GB | 1.25 GB | 383 MB |
 | 开机自启 | ✅ | ✅ | ✅ launchd |
 
-## 想切回 Docker
+## 从原生切回 Docker
+
+先停止所有会重复工作的 launchd 服务，再启动 Compose：
 
 ```bash
 open -a Docker && sleep 30
-cd /path/to/RSSHub
-cd native && ./manage.sh stop          # release port 1200 first
-cd .. && docker compose up -d
+cd /path/to/RSSHub/native
+./manage.sh stop
+./uninstall_bili_notify.sh
+./uninstall_douyin_notify.sh
+cd .. && docker compose up -d --build
 ```
 
-`docker-compose.yml` 已经是优化版（直接 `node dist/index.mjs` + 堆限 256MB）。
+`docker-compose.yml` 会复用 `native/` 下的配置和状态文件，因此不会重新初始化已推送记录。
+通知器每轮会在同一目录创建 `.bili_notify.lease` 或 `.douyin_notify.lease`。
+第二个进程看到有效租约时会跳过本轮，不会重复发送。不要手动删除仍在更新的租约；
+10 分钟没有心跳后才会被视为过期。
 
 ## 已知短板
 
@@ -111,7 +134,9 @@ cd .. && docker compose up -d
 
 **需求**：UID `504934876`（渤海小吏）的**动态**和**视频投稿**更新时推送到 Telegram 频道 `XinMing | notification`（@xm7_notification_bot）。
 
-**架构**：launchd 常驻 Python 脚本 → 每 300s 轮询本地 RSSHub 的两个路由 → 检测新内容 → 跨源去重 → Telegram Bot API 推送。
+**架构**：常驻 Python 脚本 → 每 300s 轮询本地 RSSHub 的两个路由 → 检测新内容 → 跨源去重 → Apprise 网关（`/notify/tg`）→ Telegram。
+
+`bili_config.json` 的 `apprise.notify_url` 为空时回退为旧行为，直接调用 Telegram Bot API；Docker 版用环境变量 `BILI_APPRISE_URL` 覆盖（容器内必须用 `host.docker.internal`，`127.0.0.1` 指向容器自身）。
 
 **监控路由**：
 - `/bilibili/user/dynamic/504934876` — 动态
@@ -152,7 +177,7 @@ launchctl kickstart -k gui/$(id -u)/com.bili.notify
 
 新加的 UP主首次会只记录现有内容（不刷屏），之后有新内容才推送。
 
-**其他配置**也在 `bili_config.json`：`interval`（轮询秒数）、`telegram`（token/chat_id）、`rsshub_base`。
+**其他配置**也在 `bili_config.json`：`interval`（轮询秒数）、`apprise.notify_url`（网关地址，推荐）、`telegram`（token/chat_id，仅在网关留空时使用）、`rsshub_base`。
 
 ### 🔁 跨源去重（2026-12-06 修复）
 
@@ -173,6 +198,7 @@ launchctl kickstart -k gui/$(id -u)/com.bili.notify
 **注意事项**：
 - **首次运行只记录不推送**：新加的 feed 首次只记录现有内容，避免把历史条目一次性刷屏。之后只推新内容。
 - **去重状态**：`bili_notify_state.json`（按 feed 分开保存，各最近 200 条指纹；另有 `pushed_media` 跨源去重键，最近 1000 条）。清空它 + 重启服务 = 重新初始化（所有 feed 都会重新记录不推送）。
+- **单实例租约**：每轮开始时创建 `.bili_notify.lease`，抓取、发送和保存期间持续更新心跳，结束后释放。native 与 Docker 共用同一目录，因此不能同时投递；后启动的一方会跳过本轮。
 - **防止旧内容补发**：`bili_config.json` 的 `max_age_days`（默认 7 天）会跳过超过阈值的旧内容；设为 `0` 表示不限制。没有 `pubDate` 的条目仍按新内容处理。
 - **防止一次刷屏**：`max_push_per_round`（默认 5）限制单轮详细推送条数，多余条目合并成一条摘要，摘要发送成功后会标记为已处理，避免重复发送。
 - **RSSHub 的坑**：`cookie.env` 里必须写 `BILIBILI_COOKIE_<uid>`（如 `BILIBILI_COOKIE_504934876`），全局 `BILIBILI_COOKIE` **不生效**。匿名请求会触发 `CaptchaError` 风控 503。
@@ -231,7 +257,7 @@ RSSHub 缓存命中时日志会显示数据源为 `RSSHub`；冷启动超时则�
 
 - `sec_uid`：打开创作者主页，URL 中 `https://www.douyin.com/user/` 后面的整段
 - `name`：只用于 Telegram 消息和日志显示
-- 改完执行 `./install_douyin_notify.sh` 重载服务
+- 原生方式改完执行 `./install_douyin_notify.sh` 重载服务；Docker 方式需先启用 `douyin` profile，再执行 `docker compose --profile douyin restart douyin-telegram-notifier`
 
 首次运行时，脚本会记录当前首屏作品作为基线，不推送历史内容。
 之后只推送基线外的新作品。`max_post_age_seconds`（默认 30 天）用于过滤
@@ -260,7 +286,8 @@ DOUYIN_TELEGRAM_BOT_TOKEN=... DOUYIN_TELEGRAM_CHAT_ID=... node douyin_notify.mjs
 - RSSHub 请求失败、返回 0 条或内容无效时，才启动浏览器兜底
 - 浏览器兜底先走 PC 主页，再降级到移动分享页
 - 可用环境变量覆盖 RSSHub 地址：
-  `DOUYIN_RSSHUB_BASE=http://127.0.0.1:1200`
+  - 原生：`DOUYIN_RSSHUB_BASE=http://127.0.0.1:1200`
+  - Docker：Compose 已设为 `http://rsshub-feed-service:1200`
 - 如需强制使用浏览器兜底，把 `use_rsshub` 设为 `false`
 
 ### 注意事项
@@ -269,8 +296,9 @@ DOUYIN_TELEGRAM_BOT_TOKEN=... DOUYIN_TELEGRAM_CHAT_ID=... node douyin_notify.mjs
 - RSSHub 失败后，浏览器兜底会自动刷新并降级到移动分享页；仍失败则等下一轮
 - 如需强制浏览器兜底走移动分享页，可设 `DOUYIN_FORCE_MOBILE=1`
 - 状态文件 `douyin_notify_state.json` 保存每人的 `seen/recent_ids/baseline_ids`；
+- 每轮使用 `.douyin_notify.lease` 协调 native 与 Docker，第二个通知器会跳过本轮；
   清空后重启会重新初始化（不推送历史内容）
 - PC 首屏偶尔会在置顶作品后补一条 2023 年的旧作品，`baseline_ids` 会把它排除，
   避免误推
-- 本机需要保留 Google Chrome；路径在 `douyin_config.json` 的
-  `browser.executable_path` 中配置
+- 原生方式需要保留 Google Chrome；路径在 `douyin_config.json` 的
+  `browser.executable_path` 中配置。Docker 方式使用通知镜像内置的 Chromium。

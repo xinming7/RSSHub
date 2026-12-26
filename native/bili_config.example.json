@@ -160,6 +160,10 @@
     "video": "视频"
   },
   "rsshub_base": "http://127.0.0.1:1200",
+  "apprise": {
+    "_note": "Optional Apprise gateway. When notify_url is set, messages go there and telegram below is only a fallback.",
+    "notify_url": ""
+  },
   "telegram": {
     "token": "",
     "chat_id": ""

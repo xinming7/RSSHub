@@ -51,3 +51,11 @@ native/*_state.json
 native/__pycache__/
 native/tools/__pycache__/
 docker-compose.yml.bak
+backups/personalization-*/
+# Local snapshots contain bili_config.json with a live bot token.
+backups/bili-notify-*/
+containers/*/__pycache__/
+# Runtime poll lease, created and removed by the notifier itself.
+native/.bili_notify.lease/
+# Needed by containers/douyin-telegram-notifier/Dockerfile (npm ci).
+!containers/douyin-telegram-notifier/package-lock.json

@@ -1,0 +1,8 @@
+{
+  "name": "douyin-telegram-notifier",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "patchright": "1.64.3"
+  }
+}

@@ -11,6 +11,7 @@
  * pins a Windows Chrome UA; the default macOS UA triggers anti-bot checks and
  * returns empty JSON.
  */
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +21,10 @@ const CONFIG_FILE = process.env.DOUYIN_CONFIG || path.join(BASE_DIR, 'douyin_con
 const STATE_FILE = process.env.DOUYIN_STATE_FILE || path.join(BASE_DIR, 'douyin_notify_state.json');
 const LOG_FILE = process.env.DOUYIN_LOG_FILE || path.join(BASE_DIR, 'douyin_notify.log');
 const BILI_CONFIG_FILE = path.join(BASE_DIR, 'bili_config.json');
+const LEASE_DIR = path.join(path.dirname(STATE_FILE), '.douyin_notify.lease');
+const LEASE_OWNER_FILE = path.join(LEASE_DIR, 'owner.json');
+const LEASE_HEARTBEAT_FILE = path.join(LEASE_DIR, 'heartbeat');
+const LEASE_STALE_SECONDS = Math.max(60, Number(process.env.DOUYIN_NOTIFY_LEASE_STALE_SECONDS || 600));
 
 const SEC_UID_RE = /MS4wLjABAAAA[0-9A-Za-z_-]+/;
 const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36';
@@ -67,6 +72,75 @@ function saveState(state) {
     fs.renameSync(tmp, STATE_FILE);
 }
 
+function leaseAgeSeconds() {
+    try {
+        const target = fs.existsSync(LEASE_HEARTBEAT_FILE) ? LEASE_HEARTBEAT_FILE : LEASE_DIR;
+        return Math.max(0, Date.now() / 1000 - fs.statSync(target).mtimeMs / 1000);
+    } catch {
+        return 0;
+    }
+}
+
+function acquirePollLease() {
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const token = randomUUID();
+        try {
+            fs.mkdirSync(LEASE_DIR);
+        } catch (error) {
+            if (error.code !== 'EEXIST' || leaseAgeSeconds() <= LEASE_STALE_SECONDS) return null;
+            const staleDir = `${LEASE_DIR}.stale.${process.pid}.${Date.now()}`;
+            try {
+                fs.renameSync(LEASE_DIR, staleDir);
+            } catch (renameError) {
+                if (renameError.code === 'ENOENT') continue;
+                return null;
+            }
+            fs.rmSync(staleDir, { recursive: true, force: true });
+            log(`⚠️ 清理过期通知租约（超过 ${LEASE_STALE_SECONDS}s）`);
+            continue;
+        }
+
+        try {
+            fs.writeFileSync(
+                LEASE_OWNER_FILE,
+                JSON.stringify({
+                    token,
+                    pid: process.pid,
+                    started_at: timestamp(),
+                }),
+                { encoding: 'utf8', mode: 0o600 }
+            );
+            fs.writeFileSync(LEASE_HEARTBEAT_FILE, '', { encoding: 'utf8', mode: 0o600 });
+            return { token };
+        } catch (error) {
+            fs.rmSync(LEASE_DIR, { recursive: true, force: true });
+            throw error;
+        }
+    }
+    return null;
+}
+
+function refreshPollLease(lease) {
+    try {
+        const owner = JSON.parse(fs.readFileSync(LEASE_OWNER_FILE, 'utf8'));
+        if (owner.token !== lease.token) return false;
+        const now = new Date();
+        fs.utimesSync(LEASE_HEARTBEAT_FILE, now, now);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+function releasePollLease(lease) {
+    try {
+        const owner = JSON.parse(fs.readFileSync(LEASE_OWNER_FILE, 'utf8'));
+        if (owner.token === lease.token) fs.rmSync(LEASE_DIR, { recursive: true, force: true });
+    } catch {
+        // Another process may already have cleaned a stale lease.
+    }
+}
+
 function loadState() {
     const state = readJson(STATE_FILE, null);
     if (!state || typeof state !== 'object') return { version: 1, feeds: {} };
@@ -97,11 +171,31 @@ function normalizeCreator(raw, index) {
     };
 }
 
+function loadAccessKey() {
+    if (process.env.ACCESS_KEY) return process.env.ACCESS_KEY;
+    const envFile = path.join(BASE_DIR, '..', '.env');
+    try {
+        if (!fs.existsSync(envFile)) return '';
+        for (const rawLine of fs.readFileSync(envFile, 'utf8').split(/\r?\n/)) {
+            const line = rawLine.trim();
+            if (!line || line.startsWith('#')) continue;
+            const separator = line.indexOf('=');
+            if (separator > 0 && line.slice(0, separator).trim() === 'ACCESS_KEY') {
+                return line.slice(separator + 1).trim();
+            }
+        }
+    } catch {
+        // The access key is optional; a malformed local env file must not break config loading.
+    }
+    return '';
+}
+
 function loadConfig() {
     const cfg = readJson(CONFIG_FILE);
     if (!cfg || typeof cfg !== 'object') {
         throw new Error(`配置文件不存在或格式错误: ${CONFIG_FILE}`);
     }
+    const accessKey = loadAccessKey();
 
     const creators = [];
     const seen = new Set();
@@ -133,6 +227,7 @@ function loadConfig() {
         rsshubRetries: Math.max(1, Number(cfg.rsshub_retries || 1)),
         useRsshub: cfg.use_rsshub !== false,
         rsshubBase: String(process.env.DOUYIN_RSSHUB_BASE || cfg.rsshub_base || 'http://127.0.0.1:1200').replace(/\/+$/, ''),
+        rsshubAccessKey: accessKey,
         rsshubTimeoutMs: Number(cfg.rsshub_timeout_ms || DEFAULT_RSSHUB_TIMEOUT_MS),
         coverTimeoutMs: Number(cfg.cover_timeout_ms || 20_000),
     };
@@ -428,7 +523,9 @@ function parseRssItems(xml) {
 }
 
 async function fetchViaRsshub(creator, cfg) {
-    const url = `${cfg.rsshubBase}/douyin/user/${encodeURIComponent(creator.secUid)}?limit=20`;
+    const feedUrl = `${cfg.rsshubBase}/douyin/user/${encodeURIComponent(creator.secUid)}?limit=20`;
+    let url = feedUrl;
+    if (cfg.rsshubAccessKey) url += `&key=${encodeURIComponent(cfg.rsshubAccessKey)}`;
     const response = await fetch(url, {
         headers: { Accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8' },
         signal: AbortSignal.timeout(cfg.rsshubTimeoutMs),
@@ -446,7 +543,7 @@ async function fetchViaRsshub(creator, cfg) {
     posts.firstPageIds = posts.map((post) => post.id).slice(0, SEEN_LIMIT);
     posts.hasNoCreateTime = posts.every((post) => !post.createTime);
     posts.source = 'RSSHub';
-    posts.rsshubUrl = url;
+    posts.rsshubUrl = feedUrl;
     return posts;
 }
 
@@ -618,82 +715,97 @@ async function runOnce(getBrowser, cfg, telegram, dryRun, releaseBrowser = async
         return;
     }
 
+    const lease = acquirePollLease();
+    if (!lease) {
+        log('⏭️ 已有另一个通知器持有租约，本轮跳过');
+        return;
+    }
+
     const state = loadState();
     let pushed = 0;
     let failed = 0;
 
-    for (const [index, creator] of cfg.creators.entries()) {
-        try {
-            const posts = await fetchCreatorPosts(getBrowser, creator, cfg);
-            const feed = state.feeds[creator.secUid] || { initialized: false, seen: [] };
-            feed.seen = Array.isArray(feed.seen) ? feed.seen : [];
+    try {
+        for (const [index, creator] of cfg.creators.entries()) {
+            if (!refreshPollLease(lease)) throw new Error('通知租约已丢失，停止本轮投递');
+            try {
+                const posts = await fetchCreatorPosts(getBrowser, creator, cfg);
+                if (!refreshPollLease(lease)) throw new Error('通知租约已丢失，停止本轮投递');
+                const feed = state.feeds[creator.secUid] || { initialized: false, seen: [] };
+                feed.seen = Array.isArray(feed.seen) ? feed.seen : [];
 
-            if (!feed.initialized) {
-                const recent = posts.filter((post) => isRecent(post, cfg));
-                feed.initialized = true;
-                feed.seen = recent.map((post) => post.id).slice(0, SEEN_LIMIT);
-                feed.recent_ids = [...feed.seen];
-                feed.baseline_ids = (posts.firstPageIds || posts.map((post) => post.id)).slice(0, SEEN_LIMIT);
-                state.feeds[creator.secUid] = feed;
-                saveState(state);
-                log(`✅ [${creator.name}] 初始化完成，记录 ${recent.length} 条近期作品（不推送）`);
-                continue;
-            }
-
-            const seen = new Set(feed.seen);
-            const baselineIds = new Set(feed.baseline_ids || []);
-            const firstPageIds = posts.firstPageIds || posts.map((post) => post.id);
-            const firstPageNewIds = new Set(firstPageIds.filter((id) => !baselineIds.has(id)));
-            // Trust only IDs present on the first page and absent from the baseline.
-            // When a publish time exists, enforce max_post_age_seconds so pinned old posts
-            // are not treated as new. RSSHub posts use this age filter; browser fallback
-            // posts without timestamps rely on first-page-new IDs only.
-            const newPosts = posts
-                .filter((post) => !seen.has(post.id))
-                .filter((post) => firstPageNewIds.has(post.id))
-                .filter((post) => (posts.source === 'RSSHub' ? isRecent(post, cfg) : true))
-                .reverse();
-            if (newPosts.length === 0) {
-                log(`💤 [${creator.name}] 无新作品（${posts.source || '未知来源'}，共 ${posts.length} 条）`);
-                continue;
-            }
-
-            log(`🆕 [${creator.name}] 发现 ${newPosts.length} 条新作品（${posts.source || '未知来源'}）`);
-            for (const post of newPosts) {
-                if (dryRun) {
-                    log(`[dry-run] [${creator.name}] 将推送: ${post.desc.slice(0, 80) || post.id}`);
-                    log(stripHtml(formatCaption(post, creator, cfg)).slice(0, 800));
-                    log(`封面: ${post.cover ? '有' : '无'}`);
-                    continue;
-                }
-                try {
-                    const delivery = await sendTelegramPhoto(post, creator, cfg, telegram, getBrowser);
-                    feed.seen = [...feed.seen, post.id].slice(-SEEN_LIMIT);
-                    feed.baseline_ids = [...new Set([...(feed.baseline_ids || []), post.id])].slice(-SEEN_LIMIT);
-                    feed.recent_ids = [...new Set([...(feed.recent_ids || []), post.id])].slice(-SEEN_LIMIT);
+                if (!feed.initialized) {
+                    const recent = posts.filter((post) => isRecent(post, cfg));
+                    feed.initialized = true;
+                    feed.seen = recent.map((post) => post.id).slice(0, SEEN_LIMIT);
+                    feed.recent_ids = [...feed.seen];
+                    feed.baseline_ids = (posts.firstPageIds || posts.map((post) => post.id)).slice(0, SEEN_LIMIT);
                     state.feeds[creator.secUid] = feed;
                     saveState(state);
-                    pushed++;
-                    log(`📤 [${creator.name}] 已推送（${delivery === 'photo' ? '图片' : '文字'}）: ${post.desc.slice(0, 60) || post.id}`);
-                } catch (error) {
-                    failed++;
-                    log(`❌ [${creator.name}] 推送失败 ${post.id}: ${error.message}`);
+                    log(`✅ [${creator.name}] 初始化完成，记录 ${recent.length} 条近期作品（不推送）`);
+                    continue;
                 }
+
+                const seen = new Set(feed.seen);
+                const baselineIds = new Set(feed.baseline_ids || []);
+                const firstPageIds = posts.firstPageIds || posts.map((post) => post.id);
+                const firstPageNewIds = new Set(firstPageIds.filter((id) => !baselineIds.has(id)));
+                // Trust only IDs present on the first page and absent from the baseline.
+                // When a publish time exists, enforce max_post_age_seconds so pinned old posts
+                // are not treated as new. RSSHub posts use this age filter; browser fallback
+                // posts without timestamps rely on first-page-new IDs only.
+                const newPosts = posts
+                    .filter((post) => !seen.has(post.id))
+                    .filter((post) => firstPageNewIds.has(post.id))
+                    .filter((post) => (posts.source === 'RSSHub' ? isRecent(post, cfg) : true))
+                    .reverse();
+                if (newPosts.length === 0) {
+                    log(`💤 [${creator.name}] 无新作品（${posts.source || '未知来源'}，共 ${posts.length} 条）`);
+                    continue;
+                }
+
+                log(`🆕 [${creator.name}] 发现 ${newPosts.length} 条新作品（${posts.source || '未知来源'}）`);
+                for (const post of newPosts) {
+                    if (dryRun) {
+                        log(`[dry-run] [${creator.name}] 将推送: ${post.desc.slice(0, 80) || post.id}`);
+                        log(stripHtml(formatCaption(post, creator, cfg)).slice(0, 800));
+                        log(`封面: ${post.cover ? '有' : '无'}`);
+                        continue;
+                    }
+                    try {
+                        if (!refreshPollLease(lease)) throw new Error('通知租约已丢失，停止本轮投递');
+                        const delivery = await sendTelegramPhoto(post, creator, cfg, telegram, getBrowser);
+                        if (!refreshPollLease(lease)) throw new Error('通知租约已丢失，停止本轮投递');
+                        feed.seen = [...feed.seen, post.id].slice(-SEEN_LIMIT);
+                        feed.baseline_ids = [...new Set([...(feed.baseline_ids || []), post.id])].slice(-SEEN_LIMIT);
+                        feed.recent_ids = [...new Set([...(feed.recent_ids || []), post.id])].slice(-SEEN_LIMIT);
+                        state.feeds[creator.secUid] = feed;
+                        saveState(state);
+                        pushed++;
+                        log(`📤 [${creator.name}] 已推送（${delivery === 'photo' ? '图片' : '文字'}）: ${post.desc.slice(0, 60) || post.id}`);
+                    } catch (error) {
+                        failed++;
+                        log(`❌ [${creator.name}] 推送失败 ${post.id}: ${error.message}`);
+                    }
+                }
+            } catch (error) {
+                failed++;
+                log(`❌ [${creator.name}] 抓取失败: ${error.message}`);
             }
-        } catch (error) {
-            failed++;
-            log(`❌ [${creator.name}] 抓取失败: ${error.message}`);
+
+            // Release the browser after each creator to avoid accumulating Chromium processes.
+            await releaseBrowser();
+
+            if (index < cfg.creators.length - 1 && cfg.creatorDelayMs > 0) {
+                if (!refreshPollLease(lease)) throw new Error('通知租约已丢失，停止本轮投递');
+                await sleep(cfg.creatorDelayMs);
+            }
         }
 
-        // Release the browser after each creator to avoid accumulating Chromium processes.
-        await releaseBrowser();
-
-        if (index < cfg.creators.length - 1 && cfg.creatorDelayMs > 0) {
-            await sleep(cfg.creatorDelayMs);
-        }
+        if (pushed || failed) log(`✅ 本轮推送 ${pushed} 条，失败 ${failed} 项`);
+    } finally {
+        releasePollLease(lease);
     }
-
-    if (pushed || failed) log(`✅ 本轮推送 ${pushed} 条，失败 ${failed} 项`);
 }
 
 async function main() {

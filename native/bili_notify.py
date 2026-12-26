@@ -11,10 +11,13 @@ import html
 import json
 import os
 import re
+import shutil
 import sys
 import time
 import urllib.parse
+import urllib.error
 import urllib.request
+import uuid
 import xml.etree.ElementTree as ET
 from datetime import timezone
 from email.utils import parsedate_to_datetime
@@ -24,6 +27,10 @@ BASE_DIR = Path(__file__).parent
 CONFIG_FILE = BASE_DIR / "bili_config.json"
 STATE_FILE = BASE_DIR / "bili_notify_state.json"
 LOG_FILE = Path(os.environ.get("BILI_NOTIFY_LOG", BASE_DIR / "bili_notify.log"))
+LEASE_DIR = STATE_FILE.parent / ".bili_notify.lease"
+LEASE_OWNER_FILE = LEASE_DIR / "owner.json"
+LEASE_HEARTBEAT_FILE = LEASE_DIR / "heartbeat"
+LEASE_STALE_SECONDS = max(60, int(os.environ.get("BILI_NOTIFY_LEASE_STALE_SECONDS", "600")))
 
 
 def log(msg):
@@ -34,6 +41,21 @@ def log(msg):
             f.write(line + "\n")
     except Exception:
         pass
+
+
+def load_access_key():
+    if os.environ.get("ACCESS_KEY"):
+        return os.environ["ACCESS_KEY"]
+    env_file = BASE_DIR.parent / ".env"
+    if env_file.exists():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            key, sep, value = line.partition("=")
+            if sep and key.strip() == "ACCESS_KEY":
+                return value.strip()
+    return ""
 
 
 def load_config():
@@ -51,7 +73,8 @@ def load_config():
 def build_feeds(cfg):
     """Build feeds from config: key -> {url, source, label}."""
     feeds = {}
-    base = cfg["rsshub_base"].rstrip("/")
+    base = (os.environ.get("BILI_RSSHUB_BASE") or cfg["rsshub_base"]).rstrip("/")
+    access_key = load_access_key()
     route_names = cfg.get("route_names", {"dynamic": "动态", "video": "视频"})
     for up in cfg["up_main"]:
         uid = up["uid"]
@@ -61,6 +84,7 @@ def build_feeds(cfg):
             key = f"{uid}_{route}"  # Use uid+route as state key so renames keep dedup stable.
             feeds[key] = {
                 "url": f"{base}/bilibili/user/{route}/{uid}",
+                "access_key": access_key,
                 "source": f"{name}·{route_label}",
                 "label": f"{name} 的{route_label}",
                 "uid": uid,
@@ -69,7 +93,10 @@ def build_feeds(cfg):
     return feeds
 
 
-def fetch_rss(url):
+def fetch_rss(url, access_key=""):
+    if access_key:
+        separator = "&" if "?" in url else "?"
+        url = f"{url}{separator}key={urllib.parse.quote(access_key, safe='')}"
     req = urllib.request.Request(url, headers={"User-Agent": "bili-notify/1.0"})
     with urllib.request.urlopen(req, timeout=90) as resp:
         return resp.read()
@@ -151,7 +178,77 @@ def save_state(state):
         else:
             v["seen"] = v.get("seen", [])[-200:]
         state["feeds"][key] = v
-    STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp = STATE_FILE.with_name(f".{STATE_FILE.name}.{os.getpid()}.{time.time_ns()}.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps(state, ensure_ascii=False, indent=2))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, STATE_FILE)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def lease_age_seconds():
+    try:
+        target = LEASE_HEARTBEAT_FILE if LEASE_HEARTBEAT_FILE.exists() else LEASE_DIR
+        return max(0.0, time.time() - target.stat().st_mtime)
+    except FileNotFoundError:
+        return 0.0
+
+
+def acquire_poll_lease():
+    for _ in range(2):
+        token = uuid.uuid4().hex
+        try:
+            LEASE_DIR.mkdir()
+        except FileExistsError:
+            if lease_age_seconds() <= LEASE_STALE_SECONDS:
+                return None
+            stale_dir = LEASE_DIR.with_name(f"{LEASE_DIR.name}.stale.{os.getpid()}.{time.time_ns()}")
+            try:
+                LEASE_DIR.rename(stale_dir)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                return None
+            shutil.rmtree(stale_dir, ignore_errors=True)
+            log(f"⚠️ 清理过期通知租约（超过 {LEASE_STALE_SECONDS}s）")
+            continue
+
+        owner = {
+            "token": token,
+            "pid": os.getpid(),
+            "started_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        try:
+            LEASE_OWNER_FILE.write_text(json.dumps(owner, ensure_ascii=False), encoding="utf-8")
+            LEASE_HEARTBEAT_FILE.touch()
+        except Exception:
+            shutil.rmtree(LEASE_DIR, ignore_errors=True)
+            raise
+        return {"token": token}
+    return None
+
+
+def refresh_poll_lease(lease):
+    try:
+        owner = json.loads(LEASE_OWNER_FILE.read_text(encoding="utf-8"))
+        if owner.get("token") != lease["token"]:
+            return False
+        LEASE_HEARTBEAT_FILE.touch()
+        return True
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return False
+
+
+def release_poll_lease(lease):
+    try:
+        owner = json.loads(LEASE_OWNER_FILE.read_text(encoding="utf-8"))
+        if owner.get("token") == lease["token"]:
+            shutil.rmtree(LEASE_DIR, ignore_errors=True)
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        pass
 
 
 def migrate_state(state, feeds):
@@ -172,8 +269,38 @@ def migrate_state(state, feeds):
     return state
 
 
-def send_telegram(text, cfg):
-    tg = cfg["telegram"]
+def apprise_notify_url(cfg):
+    """Gateway address for Apprise (env override wins so Docker can use host.docker.internal)."""
+    url = os.environ.get("BILI_APPRISE_URL")
+    if url:
+        return url.strip()
+    return str((cfg.get("apprise") or {}).get("notify_url") or "").strip()
+
+
+def send_notification(text, cfg):
+    """Send one HTML message through Apprise when configured, otherwise straight to Telegram."""
+    url = apprise_notify_url(cfg)
+    if url:
+        data = urllib.parse.urlencode({
+            "body": text,
+            "format": "html",
+            "type": "info",
+        }).encode("utf-8")
+        req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/x-www-form-urlencoded"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                resp.read()
+                status = resp.status
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "replace").strip()[:300]
+            raise RuntimeError(f"Apprise HTTP {e.code}: {detail}") from e
+        if not 200 <= status < 300:
+            raise RuntimeError(f"Apprise HTTP {status}")
+        return {"ok": True, "via": "apprise"}
+
+    tg = cfg.get("telegram") or {}
+    if not tg.get("token") or not tg.get("chat_id"):
+        raise RuntimeError("apprise.notify_url 与 telegram.token/chat_id 都未配置")
     url = f"https://api.telegram.org/bot{tg['token']}/sendMessage"
     data = urllib.parse.urlencode({
         "chat_id": tg["chat_id"],
@@ -246,13 +373,17 @@ def format_message(item, label, cfg=None):
     return msg
 
 
-def collect_feed(state, key, info, cfg):
+def collect_feed(state, key, info, cfg, lease):
     """Fetch one feed and return unseen items. Initialization records items without returning them."""
+    if not refresh_poll_lease(lease):
+        raise RuntimeError("通知租约已丢失，停止本轮投递")
     try:
-        items = parse_items(fetch_rss(info["url"]))
+        items = parse_items(fetch_rss(info["url"], info.get("access_key", "")))
     except Exception as e:
         log(f"⚠️ [{info['source']}] 拉取失败: {e}")
         return []
+    if not refresh_poll_lease(lease):
+        raise RuntimeError("通知租约已丢失，停止本轮投递")
 
     if not items:
         log(f"⚠️ [{info['source']}] RSS 返回 0 条，跳过")
@@ -290,7 +421,7 @@ def media_key(item):
     return f"{item['_uid']}|{item['bv']}|{norm_title(item['title'])}"
 
 
-def check_once(state, cfg, feeds):
+def check_once(state, cfg, feeds, lease):
     pushed_media = list(dict.fromkeys(state.get("pushed_media", [])))
     pushed_media_set = set(pushed_media)
     max_age_days = float(cfg.get("max_age_days", 7))
@@ -302,7 +433,7 @@ def check_once(state, cfg, feeds):
     # 1) Collect all candidates first.
     candidates = []
     for key, info in feeds.items():
-        candidates.extend(collect_feed(state, key, info, cfg))
+        candidates.extend(collect_feed(state, key, info, cfg, lease))
 
     if not candidates:
         return
@@ -370,8 +501,10 @@ def check_once(state, cfg, feeds):
     sent = 0
     delivered = set()
     for it in to_push:
+        if not refresh_poll_lease(lease):
+            raise RuntimeError("通知租约已丢失，停止本轮投递")
         try:
-            send_telegram(format_message(it, it["_label"], cfg), cfg)
+            send_notification(format_message(it, it["_label"], cfg), cfg)
             sent += 1
             delivered.add(it["fp"])
             mk = media_key(it)
@@ -409,7 +542,9 @@ def check_once(state, cfg, feeds):
         if len(deferred) > 15:
             summary_lines.append(f"• ……以及另外 {len(deferred) - 15} 条")
         try:
-            send_telegram("\n".join(summary_lines), cfg)
+            if not refresh_poll_lease(lease):
+                raise RuntimeError("通知租约已丢失，停止本轮投递")
+            send_notification("\n".join(summary_lines), cfg)
             log(f"📤 已发送积压摘要 {len(deferred)} 条")
             for it in deferred:
                 fs = state["feeds"][it["_feed_key"]]
@@ -438,19 +573,31 @@ def main():
     for key, info in feeds.items():
         log(f"   📡 {info['source']}: {info['url']}")
 
-    state = load_state()
-    state = migrate_state(state, feeds)
-    save_state(state)  # Persist migration so it does not run on every start.
-
     if "--once" in sys.argv:
-        check_once(state, cfg, feeds)
+        lease = acquire_poll_lease()
+        if not lease:
+            log("⏭️ 已有另一个通知器持有租约，本轮跳过")
+            return
+        try:
+            state = migrate_state(load_state(), feeds)
+            check_once(state, cfg, feeds, lease)
+        finally:
+            release_poll_lease(lease)
         return
 
     while True:
+        lease = acquire_poll_lease()
+        if not lease:
+            log("⏭️ 已有另一个通知器持有租约，等待下一轮")
+            time.sleep(interval)
+            continue
         try:
-            check_once(state, cfg, feeds)
+            state = migrate_state(load_state(), feeds)
+            check_once(state, cfg, feeds, lease)
         except Exception as e:
             log(f"❌ 未预期错误: {e}")
+        finally:
+            release_poll_lease(lease)
         time.sleep(interval)
 
 

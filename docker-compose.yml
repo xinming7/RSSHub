@@ -1,35 +1,30 @@
-# Current setup: lightweight RSSHub with no bundled browser.
+# Local RSSHub stack.
 # Start: docker compose up -d
-# Chromium-backed routes (Xiaohongshu, Douyin) return 503 because no browser is
-# available. Every other route works. To restore them, either switch the image
-# back to diygod/rsshub:chromium-bundled, or use lightweight + standalone
-# browser via docker-compose.split.yml.
+# Stop:  docker compose down
+#
+# Services are intentionally split by responsibility:
+# - rsshub-feed-service serves upstream RSSHub routes through a lightweight image.
+# - rsshub-cache stores RSSHub's transient route cache.
+# - bilibili-telegram-notifier polls Bilibili feeds and sends Telegram updates.
+# - douyin-telegram-notifier polls Douyin feeds, with its own Chromium fallback.
 services:
-  rsshub:
-    # Pinned to the upstream revision rather than :latest. Rolling tags let a
-    # background pull swap the image with no commit to show for it, which is how
-    # this container ended up running an untagged image. Revision tags are never
-    # republished, so this line means exactly one build. See DOCKER.md.
+  rsshub-feed-service:
+    # Pinned to one upstream revision. Update deliberately instead of following a
+    # rolling tag; the upstream image itself is never modified at runtime.
     image: diygod/rsshub:a1c026c7ae0f2ca4b8fc1c164d4ba5d05ee24d0d
-    container_name: rsshub
-    # Skip the image wrapper (`npm run start`, about 164MB extra) and run node directly.
+    container_name: rsshub-feed-service
     command: ['node', 'dist/index.mjs']
     restart: unless-stopped
     ports:
-      - '127.0.0.1:1200:1200'
-    # Chromium uses /dev/shm for shared memory and needs 1GB; the Docker default
-    # of 64MB crashes renderers. Unused by this image but kept so switching back
-    # to a browser image does not reintroduce the crash.
+      # LAN access. ACCESS_KEY protects subscriptions and protected routes.
+      - '0.0.0.0:1200:1200'
     shm_size: '1gb'
-    # Rotate logs so a long-running instance cannot fill the disk.
     logging:
       driver: local
       options:
         max-size: '10m'
         max-file: '3'
     env_file:
-      # Cookies and platform tokens live in .env.cookies (mode 600, git-ignored).
-      # It is parsed before the generic .env, so keys there win on conflict.
       - path: .env.cookies
         required: false
       - path: .env
@@ -37,38 +32,32 @@ services:
     environment:
       NODE_ENV: production
       TZ: Asia/Shanghai
-      # Cap the V8 heap. 256MB OOM-crashed on YouTube/Instagram routes in testing;
-      # 512MB matches the native launcher and leaves headroom for concurrent renders.
       NODE_OPTIONS: '--max-old-space-size=512 --max-http-header-size=32768'
       CACHE_TYPE: redis
-      REDIS_URL: 'redis://redis:6379/'
+      REDIS_URL: 'redis://rsshub-cache:6379/'
       CACHE_EXPIRE: '300'
       REQUEST_RETRY: '2'
-      # Route-level upstream timeout. First renders of Zhihu/Xiaohongshu take 60-90s;
-      # the RSSHub default of 30000ms cuts them off.
       REQUEST_TIMEOUT: '120000'
-      # This image has no browser, so there is nothing to point at: leave
-      # PLAYWRIGHT_CDP_ENDPOINT unset. Browser routes fail fast rather than
-      # waiting on a CDP handshake.
     healthcheck:
-      test: ['CMD', 'curl', '-f', 'http://localhost:1200/healthz']
+      # /healthz is protected when ACCESS_KEY is enabled.
+      test: ['CMD-SHELL', 'curl -fsS "http://localhost:1200/healthz?key=$${ACCESS_KEY}"']
       interval: 30s
       timeout: 10s
       retries: 3
     depends_on:
-      redis:
+      rsshub-cache:
         condition: service_healthy
 
-  redis:
-    # Pinned to the 8.x series. `redis:alpine` follows the newest major release,
-    # and a silent major bump would only surface as cache misses: RSSHub logs the
-    # failure but keeps serving, so healthz stays green either way.
+  rsshub-cache:
     image: redis:8-alpine
-    container_name: rsshub-redis
+    container_name: rsshub-cache
     restart: unless-stopped
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
+      com.centurylinklabs.watchtower.scope: "auto"
     command: ['redis-server', '--save', '', '--appendonly', 'no']
     volumes:
-      - redis-data:/data
+      - rsshub-cache-data:/data
     logging:
       driver: local
       options:
@@ -81,5 +70,66 @@ services:
       retries: 5
       start_period: 5s
 
+  bilibili-telegram-notifier:
+    build:
+      context: ./containers/bilibili-telegram-notifier
+    image: rsshub-local/bilibili-telegram-notifier:2026.12.13
+    container_name: bilibili-telegram-notifier
+    restart: unless-stopped
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TZ: Asia/Shanghai
+      ACCESS_KEY: '${ACCESS_KEY:-}'
+      # Apprise gateway on the Docker host; empty value falls back to direct Telegram.
+      BILI_APPRISE_URL: 'http://host.docker.internal:8000/notify/tg'
+      BILI_RSSHUB_BASE: 'http://rsshub-feed-service:1200'
+      BILI_POLL_INTERVAL: '300'
+      NOTIFIER_CONFIG_DIR: /config
+    volumes:
+      - ./native:/config
+    logging:
+      driver: local
+      options:
+        max-size: '10m'
+        max-file: '3'
+    depends_on:
+      rsshub-feed-service:
+        condition: service_healthy
+
+  douyin-telegram-notifier:
+    # Disabled by default. Start explicitly with:
+    # docker compose --profile douyin up -d douyin-telegram-notifier
+    profiles: ['douyin']
+    build:
+      context: ./containers/douyin-telegram-notifier
+    image: rsshub-local/douyin-telegram-notifier:2026.12.13
+    container_name: douyin-telegram-notifier
+    restart: unless-stopped
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
+    shm_size: '1gb'
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TZ: Asia/Shanghai
+      ACCESS_KEY: '${ACCESS_KEY:-}'
+      DOUYIN_RSSHUB_BASE: 'http://rsshub-feed-service:1200'
+      NOTIFIER_CONFIG_DIR: /config
+    volumes:
+      - ./native:/config
+    logging:
+      driver: local
+      options:
+        max-size: '10m'
+        max-file: '3'
+    depends_on:
+      rsshub-feed-service:
+        condition: service_healthy
+
 volumes:
-  redis-data:
+  rsshub-cache-data:

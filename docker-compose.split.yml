@@ -1,69 +1,30 @@
-# Alternative: lightweight RSSHub + standalone browserless.
-# Start: docker compose -f docker-compose.split.yml up -d
-# Use when browser isolation or separate limits are needed; the image is pulled from ghcr.io.
+# Optional browser sidecar for RSSHub routes that require Chromium.
+# Start: docker compose -f docker-compose.yml -f docker-compose.split.yml up -d
+#
+# The notifier services already carry their own browser dependencies. This file
+# only supplies a shared browser for browser-backed RSSHub routes.
 services:
-  rsshub:
-    # Choose one image:
-    #   diygod/rsshub                   Lightweight image; JS-rendered routes fail.
-    #   diygod/rsshub:chromium-bundled  Includes Chromium; supports JS routes; ~1.5G.
-    #   This file uses lightweight + browserless: lower memory and browser restarts independently.
-    image: diygod/rsshub
-    container_name: rsshub
-    restart: unless-stopped
-    ports:
-      - '127.0.0.1:1200:1200'
-    # Read cookies and tokens from .env, including dynamic names such as BILIBILI_COOKIE_<uid>.
-    env_file:
-      - path: .env
-        required: false
+  rsshub-feed-service:
     environment:
-      NODE_ENV: production
-      TZ: Asia/Shanghai
-      # ---- Cache: keep enabled to reduce target-site blocking ----
-      CACHE_TYPE: redis
-      REDIS_URL: 'redis://redis:6379/'
-      CACHE_EXPIRE: '300' # Route cache seconds; lower is fresher but more likely to be blocked.
-      REQUEST_RETRY: '2'
-      # ---- Browser for routes that require JS rendering ----
-      PLAYWRIGHT_CDP_ENDPOINT: 'ws://browserless:3000?token=${BROWSERLESS_TOKEN:-rsshub}'
-      # ---- Public access key: enable in .env only when exposing publicly ----
-    healthcheck:
-      test: ['CMD', 'curl', '-f', 'http://localhost:1200/healthz']
-      interval: 30s
-      timeout: 10s
-      retries: 3
+      PLAYWRIGHT_CDP_ENDPOINT: 'ws://rsshub-browser:3000?token=${BROWSERLESS_TOKEN:-rsshub}'
     depends_on:
-      redis:
-        condition: service_healthy
-      browserless:
+      rsshub-browser:
         condition: service_started
 
-  browserless:
-    image: ghcr.io/browserless/chromium
-    container_name: rsshub-browserless
+  rsshub-browser:
+    image: ghcr.io/browserless/chromium:latest
+    container_name: rsshub-browser
     restart: unless-stopped
     environment:
       TOKEN: '${BROWSERLESS_TOKEN:-rsshub}'
-      CONCURRENT: '4'      # Concurrent rendered pages; lower this on small machines.
+      CONCURRENT: '4'
       QUEUED: '10'
       TIMEOUT: '120000'
-    shm_size: '1gb'        # Required by Chromium to avoid random crashes.
+    shm_size: '1gb'
     ulimits:
       core: { hard: 0, soft: 0 }
-
-  redis:
-    image: redis:alpine
-    container_name: rsshub-redis
-    restart: unless-stopped
-    command: ['redis-server', '--save', '', '--appendonly', 'no']  # Cache only; do not persist.
-    volumes:
-      - redis-data:/data
-    healthcheck:
-      test: ['CMD', 'redis-cli', 'ping']
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 5s
-
-volumes:
-  redis-data:
+    logging:
+      driver: local
+      options:
+        max-size: '10m'
+        max-file: '3'
