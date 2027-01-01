@@ -2,11 +2,11 @@
 
 Local Docker Compose stack with four services; three start by default:
 
-| Service | Responsibility |
-|---|---|
-| `rsshub-feed-service` | Upstream RSSHub routes, exposed on port `1200` |
-| `rsshub-cache` | Redis cache for RSSHub |
-| `bilibili-telegram-notifier` | Polls Bilibili routes and sends Telegram updates |
+| Service                    | Responsibility                                                       |
+| -------------------------- | -------------------------------------------------------------------- |
+| `rsshub-feed-service`      | Upstream RSSHub routes, exposed on port `1200`                       |
+| `rsshub-cache`             | Redis cache for RSSHub                                               |
+| `telegram-notifier`        | Polls Bilibili and generic RSS routes and sends Telegram updates     |
 | `douyin-telegram-notifier` | Optional; polls Douyin routes with an in-container Chromium fallback |
 
 The RSSHub image is the unmodified upstream lightweight image. It has no browser,
@@ -31,7 +31,7 @@ Service and container names intentionally describe their role:
 
 - `rsshub-feed-service` serves feeds.
 - `rsshub-cache` stores transient cache data.
-- `bilibili-telegram-notifier` handles Bilibili notifications.
+- `telegram-notifier` handles Bilibili and generic RSS notifications.
 - `douyin-telegram-notifier` handles Douyin notifications and is disabled by
   default through the `douyin` Compose profile.
 - `rsshub-browser` is the optional shared browser sidecar in
@@ -115,15 +115,15 @@ Every RSSHub difference lives in `docker-compose.yml` as a launch parameter.
 
 ### Settings versus the image defaults
 
-| Setting | Image default | Here | Why |
-|---|---|---|---|
-| `CMD` | `npm run start` | `node dist/index.mjs` | Skips the npm wrapper, ~164MB less RSS |
-| `NODE_OPTIONS` | unset | `--max-old-space-size=512 --max-http-header-size=32768` | Caps the heap |
-| `REQUEST_TIMEOUT` | 30000 | 120000 | Slow first renders need more time |
-| `CACHE_TYPE` | memory | redis | Cache survives container restarts |
-| `shm_size` | 64MB | 1GB | Safe for browser switching |
-| `logging` | unlimited | `local`, `10m` × 3 | 30MB cap per container |
-| `ports` | container 1200 | `0.0.0.0:1200` | LAN access, protected by `ACCESS_KEY` |
+| Setting           | Image default   | Here                                                    | Why                                    |
+| ----------------- | --------------- | ------------------------------------------------------- | -------------------------------------- |
+| `CMD`             | `npm run start` | `node dist/index.mjs`                                   | Skips the npm wrapper, ~164MB less RSS |
+| `NODE_OPTIONS`    | unset           | `--max-old-space-size=512 --max-http-header-size=32768` | Caps the heap                          |
+| `REQUEST_TIMEOUT` | 30000           | 120000                                                  | Slow first renders need more time      |
+| `CACHE_TYPE`      | memory          | redis                                                   | Cache survives container restarts      |
+| `shm_size`        | 64MB            | 1GB                                                     | Safe for browser switching             |
+| `logging`         | unlimited       | `local`, `10m` × 3                                      | 30MB cap per container                 |
+| `ports`           | container 1200  | `0.0.0.0:1200`                                          | LAN access, protected by `ACCESS_KEY`  |
 
 ### Image versions are pinned, not rolling
 
@@ -136,7 +136,7 @@ diygod/rsshub:a1c026c7ae0f2ca4b8fc1c164d4ba5d05ee24d0d
 The notifier images are built locally and tagged:
 
 ```text
-rsshub-local/bilibili-telegram-notifier:2026.12.13
+rsshub-local/telegram-notifier:2026.12.13
 rsshub-local/douyin-telegram-notifier:2026.12.13
 ```
 
@@ -171,8 +171,8 @@ docker compose up -d --no-deps rsshub-feed-service
 #### Upgrading notifier images
 
 ```bash
-docker compose build bilibili-telegram-notifier douyin-telegram-notifier
-docker compose up -d --no-deps bilibili-telegram-notifier douyin-telegram-notifier
+docker compose build telegram-notifier douyin-telegram-notifier
+docker compose up -d --no-deps telegram-notifier douyin-telegram-notifier
 ```
 
 If you update a notifier source file under `containers/`, rebuild the
@@ -189,7 +189,7 @@ cd native
 ./uninstall_bili_notify.sh
 ./uninstall_douyin_notify.sh
 cd ..
-docker compose up -d --no-deps --force-recreate bilibili-telegram-notifier
+docker compose up -d --no-deps --force-recreate telegram-notifier
 ```
 
 The Bilibili container is enabled by default. Start the Douyin container only
@@ -227,20 +227,20 @@ LAUNCH FAILED: browserType.launch: Executable doesn't exist at
 
 Measured against `urls.txt` with cookies loaded and no browser present:
 
-| Route | Result |
-|---|---|
-| `/weibo/user/1195230310` | 10 items |
-| `/youtube/channel/...` | 30 items |
-| `/weibo/search/hot` | 52 items |
-| `/github/activity/DIYgod` | 22 items |
-| `/telegram/channel/awesomeRSSHub` | 20 items |
-| `/bilibili/user/dynamic/2267573` | 12 items |
-| `/bilibili/user/video/2267573` | 30 items |
-| `/twitter/user/DIYgod` | 5 items |
-| `/instagram/user/nasa` | 33 items |
-| `/nhentai/search/language:chinese` | 25 items |
-| `/xiaohongshu/user/.../notes` | 503 — needs a browser |
-| `/douyin/user/MS4w...` | 503 — needs a browser |
+| Route                              | Result                |
+| ---------------------------------- | --------------------- |
+| `/weibo/user/1195230310`           | 10 items              |
+| `/youtube/channel/...`             | 30 items              |
+| `/weibo/search/hot`                | 52 items              |
+| `/github/activity/DIYgod`          | 22 items              |
+| `/telegram/channel/awesomeRSSHub`  | 20 items              |
+| `/bilibili/user/dynamic/2267573`   | 12 items              |
+| `/bilibili/user/video/2267573`     | 30 items              |
+| `/twitter/user/DIYgod`             | 5 items               |
+| `/instagram/user/nasa`             | 33 items              |
+| `/nhentai/search/language:chinese` | 25 items              |
+| `/xiaohongshu/user/.../notes`      | 503 — needs a browser |
+| `/douyin/user/MS4w...`             | 503 — needs a browser |
 
 Everything except Xiaohongshu and Douyin works. Those two fail immediately with
 `Executable doesn't exist`, not after a timeout, since there is no CDP endpoint
@@ -254,18 +254,18 @@ unaffected.
 
 Cost, same route set:
 
-| | bundled | lightweight (current) |
-|---|---|---|
-| Image | 1.63GB | 649MB |
-| Memory | ~777MB | ~333MB |
+|        | bundled | lightweight (current) |
+| ------ | ------- | --------------------- |
+| Image  | 1.63GB  | 649MB                 |
+| Memory | ~777MB  | ~333MB                |
 
 ## Restoring a browser
 
 Either put the browser back inside the image:
 
 ```yaml
-    # replace the pinned revision with a bundled tag
-    image: diygod/rsshub:chromium-bundled
+# replace the pinned revision with a bundled tag
+image: diygod/rsshub:chromium-bundled
 ```
 
 Or keep this image and add a browserless sidecar —

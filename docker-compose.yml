@@ -5,131 +5,137 @@
 # Services are intentionally split by responsibility:
 # - rsshub-feed-service serves upstream RSSHub routes through a lightweight image.
 # - rsshub-cache stores RSSHub's transient route cache.
-# - bilibili-telegram-notifier polls Bilibili feeds and sends Telegram updates.
+# - telegram-notifier polls Bilibili and generic RSS feeds and sends Telegram updates.
 # - douyin-telegram-notifier polls Douyin feeds, with its own Chromium fallback.
 services:
-  rsshub-feed-service:
-    # Pinned to one upstream revision. Update deliberately instead of following a
-    # rolling tag; the upstream image itself is never modified at runtime.
-    image: diygod/rsshub:a1c026c7ae0f2ca4b8fc1c164d4ba5d05ee24d0d
-    container_name: rsshub-feed-service
-    command: ['node', 'dist/index.mjs']
-    restart: unless-stopped
-    ports:
-      # LAN access. ACCESS_KEY protects subscriptions and protected routes.
-      - '0.0.0.0:1200:1200'
-    shm_size: '1gb'
-    logging:
-      driver: local
-      options:
-        max-size: '10m'
-        max-file: '3'
-    env_file:
-      - path: .env.cookies
-        required: false
-      - path: .env
-        required: false
-    environment:
-      NODE_ENV: production
-      TZ: Asia/Shanghai
-      NODE_OPTIONS: '--max-old-space-size=512 --max-http-header-size=32768'
-      CACHE_TYPE: redis
-      REDIS_URL: 'redis://rsshub-cache:6379/'
-      CACHE_EXPIRE: '300'
-      REQUEST_RETRY: '2'
-      REQUEST_TIMEOUT: '120000'
-    healthcheck:
-      # /healthz is protected when ACCESS_KEY is enabled.
-      test: ['CMD-SHELL', 'curl -fsS "http://localhost:1200/healthz?key=$${ACCESS_KEY}"']
-      interval: 30s
-      timeout: 10s
-      retries: 3
-    depends_on:
-      rsshub-cache:
-        condition: service_healthy
+    rsshub-feed-service:
+        # Pinned to one upstream revision. Update deliberately instead of following a
+        # rolling tag; the upstream image itself is never modified at runtime.
+        image: diygod/rsshub:a1c026c7ae0f2ca4b8fc1c164d4ba5d05ee24d0d
+        container_name: rsshub-feed-service
+        command: ['node', 'dist/index.mjs']
+        restart: unless-stopped
+        ports:
+            # LAN access. ACCESS_KEY protects subscriptions and protected routes.
+            - '0.0.0.0:1200:1200'
+        shm_size: '1gb'
+        logging:
+            driver: local
+            options:
+                max-size: '10m'
+                max-file: '3'
+        env_file:
+            - path: .env.cookies
+              required: false
+            - path: .env
+              required: false
+        environment:
+            NODE_ENV: production
+            TZ: Asia/Shanghai
+            NODE_OPTIONS: '--max-old-space-size=512 --max-http-header-size=32768'
+            CACHE_TYPE: redis
+            REDIS_URL: 'redis://rsshub-cache:6379/'
+            CACHE_EXPIRE: '300'
+            REQUEST_RETRY: '2'
+            REQUEST_TIMEOUT: '120000'
+            # Enable the built-in generic feed proxy (/rss/:url) so the official image
+            # can serve feeds not covered by upstream routes, e.g. /rss/https%3A%2F%2Ffs.blog%2Ffeed%2F
+            ALLOW_USER_SUPPLY_UNSAFE_DOMAIN: 'true'
+        healthcheck:
+            # /healthz is protected when ACCESS_KEY is enabled.
+            test: ['CMD-SHELL', 'curl -fsS "http://localhost:1200/healthz?key=$${ACCESS_KEY}"']
+            interval: 30s
+            timeout: 10s
+            retries: 3
+        depends_on:
+            rsshub-cache:
+                condition: service_healthy
 
-  rsshub-cache:
-    image: redis:8-alpine
-    container_name: rsshub-cache
-    restart: unless-stopped
-    labels:
-      com.centurylinklabs.watchtower.enable: "true"
-      com.centurylinklabs.watchtower.scope: "auto"
-    command: ['redis-server', '--save', '', '--appendonly', 'no']
-    volumes:
-      - rsshub-cache-data:/data
-    logging:
-      driver: local
-      options:
-        max-size: '10m'
-        max-file: '3'
-    healthcheck:
-      test: ['CMD', 'redis-cli', 'ping']
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 5s
+    rsshub-cache:
+        image: redis:8-alpine
+        container_name: rsshub-cache
+        restart: unless-stopped
+        labels:
+            com.centurylinklabs.watchtower.enable: 'true'
+            com.centurylinklabs.watchtower.scope: 'auto'
+        command: ['redis-server', '--save', '', '--appendonly', 'no']
+        volumes:
+            - rsshub-cache-data:/data
+        logging:
+            driver: local
+            options:
+                max-size: '10m'
+                max-file: '3'
+        healthcheck:
+            test: ['CMD', 'redis-cli', 'ping']
+            interval: 30s
+            timeout: 10s
+            retries: 5
+            start_period: 5s
 
-  bilibili-telegram-notifier:
-    build:
-      context: ./containers/bilibili-telegram-notifier
-    image: rsshub-local/bilibili-telegram-notifier:2026.12.13
-    container_name: bilibili-telegram-notifier
-    restart: unless-stopped
-    labels:
-      com.centurylinklabs.watchtower.enable: "false"
-    env_file:
-      - path: .env
-        required: false
-    environment:
-      TZ: Asia/Shanghai
-      ACCESS_KEY: '${ACCESS_KEY:-}'
-      # Apprise gateway on the Docker host; empty value falls back to direct Telegram.
-      BILI_APPRISE_URL: 'http://host.docker.internal:8000/notify/tg'
-      BILI_RSSHUB_BASE: 'http://rsshub-feed-service:1200'
-      BILI_POLL_INTERVAL: '300'
-      NOTIFIER_CONFIG_DIR: /config
-    volumes:
-      - ./native:/config
-    logging:
-      driver: local
-      options:
-        max-size: '10m'
-        max-file: '3'
-    depends_on:
-      rsshub-feed-service:
-        condition: service_healthy
+    telegram-notifier:
+        # Rebuild needs Docker Hub (python:3.13-slim-trixie). The script is also
+        # bind-mounted below so code changes apply on restart without a rebuild.
+        build:
+            context: ./containers/bilibili-telegram-notifier
+        image: rsshub-local/telegram-notifier:2026.12.13
+        container_name: telegram-notifier
+        restart: unless-stopped
+        labels:
+            com.centurylinklabs.watchtower.enable: 'false'
+        env_file:
+            - path: .env
+              required: false
+        environment:
+            TZ: Asia/Shanghai
+            ACCESS_KEY: '${ACCESS_KEY:-}'
+            # Apprise gateway on the Docker host; empty value falls back to direct Telegram.
+            BILI_APPRISE_URL: 'http://host.docker.internal:8000/notify/tg'
+            BILI_RSSHUB_BASE: 'http://rsshub-feed-service:1200'
+            BILI_POLL_INTERVAL: '300'
+            NOTIFIER_CONFIG_DIR: /config
+        volumes:
+            - ./native:/config
+            - ./containers/bilibili-telegram-notifier/bili_notify.py:/app/bili_notify.py:ro
+        logging:
+            driver: local
+            options:
+                max-size: '10m'
+                max-file: '3'
+        depends_on:
+            rsshub-feed-service:
+                condition: service_healthy
 
-  douyin-telegram-notifier:
-    # Disabled by default. Start explicitly with:
-    # docker compose --profile douyin up -d douyin-telegram-notifier
-    profiles: ['douyin']
-    build:
-      context: ./containers/douyin-telegram-notifier
-    image: rsshub-local/douyin-telegram-notifier:2026.12.13
-    container_name: douyin-telegram-notifier
-    restart: unless-stopped
-    labels:
-      com.centurylinklabs.watchtower.enable: "false"
-    shm_size: '1gb'
-    env_file:
-      - path: .env
-        required: false
-    environment:
-      TZ: Asia/Shanghai
-      ACCESS_KEY: '${ACCESS_KEY:-}'
-      DOUYIN_RSSHUB_BASE: 'http://rsshub-feed-service:1200'
-      NOTIFIER_CONFIG_DIR: /config
-    volumes:
-      - ./native:/config
-    logging:
-      driver: local
-      options:
-        max-size: '10m'
-        max-file: '3'
-    depends_on:
-      rsshub-feed-service:
-        condition: service_healthy
+    douyin-telegram-notifier:
+        # Disabled by default. Start explicitly with:
+        # docker compose --profile douyin up -d douyin-telegram-notifier
+        profiles: ['douyin']
+        build:
+            context: ./containers/douyin-telegram-notifier
+        image: rsshub-local/douyin-telegram-notifier:2026.12.13
+        container_name: douyin-telegram-notifier
+        restart: unless-stopped
+        labels:
+            com.centurylinklabs.watchtower.enable: 'false'
+        shm_size: '1gb'
+        env_file:
+            - path: .env
+              required: false
+        environment:
+            TZ: Asia/Shanghai
+            ACCESS_KEY: '${ACCESS_KEY:-}'
+            DOUYIN_RSSHUB_BASE: 'http://rsshub-feed-service:1200'
+            NOTIFIER_CONFIG_DIR: /config
+        volumes:
+            - ./native:/config
+        logging:
+            driver: local
+            options:
+                max-size: '10m'
+                max-file: '3'
+        depends_on:
+            rsshub-feed-service:
+                condition: service_healthy
 
 volumes:
-  rsshub-cache-data:
+    rsshub-cache-data:
