@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Bilibili UP dynamics + video uploads -> Telegram notifications.
+Bilibili UP dynamics + video uploads (and generic RSS feeds) -> Telegram notifications.
 Poll local RSSHub and push new items to a Telegram channel.
 Implemented with the Python standard library only.
 
@@ -71,11 +71,12 @@ def load_config():
 
 
 def build_feeds(cfg):
-    """Build feeds from config: key -> {url, source, label}."""
+    """Build feeds from config: key -> {url, source, label, ...}."""
     feeds = {}
     base = (os.environ.get("BILI_RSSHUB_BASE") or cfg["rsshub_base"]).rstrip("/")
     access_key = load_access_key()
     route_names = cfg.get("route_names", {"dynamic": "动态", "video": "视频"})
+    default_platform = cfg.get("tags", {}).get("platform", "B站")
     for up in cfg["up_main"]:
         uid = up["uid"]
         name = up.get("name", uid)
@@ -89,7 +90,29 @@ def build_feeds(cfg):
                 "label": f"{name} 的{route_label}",
                 "uid": uid,
                 "route": route,
+                "name": name,
+                "platform": default_platform,
             }
+    for feed in cfg.get("rss_feeds") or []:
+        fid = str(feed["id"])
+        name = feed.get("name", fid)
+        path = str(feed["url"]).strip()
+        if not path.startswith(("http://", "https://")):
+            path = f"{base}/{path.lstrip('/')}"
+        feeds[f"rss_{fid}"] = {
+            "url": path,
+            "access_key": access_key,
+            "source": name,
+            "label": feed.get("label", name),
+            "name": name,
+            "uid": fid,
+            "route": feed.get("route", "文章"),
+            "platform": feed.get("platform", name),
+            "header": feed.get("header"),
+            "tags": feed.get("tags"),
+            "desc_limit": int(feed.get("desc_limit", 300)),
+            "compact_desc": bool(feed.get("compact_desc", True)),
+        }
     return feeds
 
 
@@ -138,7 +161,7 @@ def parse_timestamp(value):
         return None
 
 
-def parse_items(xml_bytes):
+def parse_items(xml_bytes, desc_limit=300, compact_desc=False):
     root = ET.fromstring(xml_bytes)
     items = []
     for item in root.findall(".//item"):
@@ -148,11 +171,14 @@ def parse_items(xml_bytes):
         enclosure = item.findtext("enclosure", "")
         guid = item.findtext("guid") or link or title
         fp = hashlib.sha256((guid + "|" + title).encode("utf-8")).hexdigest()[:16]
+        desc_text = strip_html(desc)[:desc_limit]
+        if compact_desc:
+            desc_text = re.sub(r"\s+", " ", desc_text).strip()
         items.append({
             "fp": fp,
             "title": strip_html(title),
             "link": link.strip(),
-            "desc": strip_html(desc)[:300],
+            "desc": desc_text,
             "bv": extract_bv(link, guid, desc, enclosure),
             "pub_ts": parse_timestamp(item.findtext("pubDate")),
         })
@@ -328,26 +354,31 @@ def sanitize_tag(name):
 
 def build_tags(cfg, item):
     """Return message hashtags: platform + type + creator + configured groups."""
-    platform = cfg.get("tags", {}).get("platform", "B站")
-    type_tag = {"dynamic": "动态", "video": "视频"}.get(item.get("_route"), item.get("_route") or "")
+    raw_tags = item.get("_tags")
+    if raw_tags is not None:
+        tags = [sanitize_tag(t) for t in raw_tags]
+    else:
+        platform = item.get("_platform") or cfg.get("tags", {}).get("platform", "B站")
+        type_tag = {"dynamic": "动态", "video": "视频"}.get(item.get("_route"), item.get("_route") or "")
 
-    # Use the configured creator name; tags.tag_alias can override it.
-    uid = item.get("_uid", "")
-    name = None
-    for up in cfg.get("up_main", []):
-        if up.get("uid") == uid:
-            name = up.get("name") or uid
-            break
-    alias = cfg.get("tags", {}).get("tag_alias", {}).get(uid)
-    if alias:
-        name = alias
-    up_tag = sanitize_tag(name or uid)
+        # Use the configured creator name; tags.tag_alias can override it.
+        uid = item.get("_uid", "")
+        name = item.get("_name")
+        if not name:
+            for up in cfg.get("up_main", []):
+                if up.get("uid") == uid:
+                    name = up.get("name") or uid
+                    break
+        alias = cfg.get("tags", {}).get("tag_alias", {}).get(uid)
+        if alias:
+            name = alias
+        up_tag = sanitize_tag(name or uid)
 
-    tags = [sanitize_tag(platform), type_tag, up_tag]
-    # Optional creator groups, e.g. tags.groups: {"tech": ["25876945", ...]}
-    for group, uids in (cfg.get("tags", {}).get("groups") or {}).items():
-        if uid in uids:
-            tags.append(sanitize_tag(group))
+        tags = [sanitize_tag(platform), sanitize_tag(type_tag), up_tag]
+        # Optional creator groups, e.g. tags.groups: {"tech": ["25876945", ...]}
+        for group, uids in (cfg.get("tags", {}).get("groups") or {}).items():
+            if uid in uids:
+                tags.append(sanitize_tag(group))
     # Deduplicate while preserving order.
     seen, out = set(), []
     for t in tags:
@@ -360,7 +391,8 @@ def build_tags(cfg, item):
 def format_message(item, label, cfg=None):
     title = html.escape(item["title"] or "（无标题）")
     desc = html.escape(item["desc"])
-    msg = f"🆕 <b>B站{label}更新</b>"
+    header = item.get("_header") or f"{item.get('_platform') or 'B站'}{label}更新"
+    msg = f"🆕 <b>{html.escape(header)}</b>"
     if cfg is not None:
         tags = build_tags(cfg, item)
         if tags:
@@ -378,7 +410,11 @@ def collect_feed(state, key, info, cfg, lease):
     if not refresh_poll_lease(lease):
         raise RuntimeError("通知租约已丢失，停止本轮投递")
     try:
-        items = parse_items(fetch_rss(info["url"], info.get("access_key", "")))
+        items = parse_items(
+            fetch_rss(info["url"], info.get("access_key", "")),
+            info.get("desc_limit", 300),
+            info.get("compact_desc", False),
+        )
     except Exception as e:
         log(f"⚠️ [{info['source']}] 拉取失败: {e}")
         return []
@@ -406,6 +442,10 @@ def collect_feed(state, key, info, cfg, lease):
         it["_source"] = info["source"]
         it["_label"] = info["label"]
         it["_uid"] = info["uid"]
+        it["_name"] = info.get("name", info["uid"])
+        it["_platform"] = info.get("platform")
+        it["_header"] = info.get("header")
+        it["_tags"] = info.get("tags")
 
     if not new_items and os.environ.get("BILI_NOTIFY_VERBOSE", "1") != "0":
         log(f"💤 [{info['source']}] 无新内容（共 {len(items)} 条）")
@@ -569,7 +609,8 @@ def main():
     feeds = build_feeds(cfg)
     interval = int(os.environ.get("BILI_POLL_INTERVAL", cfg.get("interval", 300)))
 
-    log(f"🚀 B站推送启动：{len(cfg['up_main'])} 个UP主，{len(feeds)} 个路由，间隔={interval}s")
+    rss_count = len(cfg.get("rss_feeds") or [])
+    log(f"🚀 通知推送启动：{len(cfg['up_main'])} 个UP主，{rss_count} 个RSS源，{len(feeds)} 个路由，间隔={interval}s")
     for key, info in feeds.items():
         log(f"   📡 {info['source']}: {info['url']}")
 

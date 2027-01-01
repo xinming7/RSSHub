@@ -35,7 +35,7 @@ Docker Compose 方式（抖音通知默认停用）：
 cd /path/to/RSSHub
 docker compose up -d --build
 docker compose ps
-docker compose logs -f bilibili-telegram-notifier
+docker compose logs -f telegram-notifier
 
 # 需要时再启用抖音通知
 docker compose --profile douyin up -d douyin-telegram-notifier
@@ -70,15 +70,15 @@ cd /path/to/RSSHub && ./check.sh urls.txt
 
 ## 实测结果（2026-12-01，Node 原生版）
 
-| 路由 | 结果 | 耗时 |
-|---|---|---|
-| `/healthz` | ✅ | 即时 |
-| `/weibo/user/1195230310` | ✅ 10 条 | ~14s |
-| `/youtube/channel/...` | ✅ 30 条 | ~10s |
-| `/github/activity/DIYgod` | ✅ 26 条 | ~14s |
-| `/telegram/channel/awesomeRSSHub` | ✅ 20 条 | ~27s |
-| `/zhihu/people/activities/diygod` | ✅ 7 条 | 首次 74s，缓存后即时 |
-| `/bilibili/user/dynamic/2267573` | ⚠️ 间歇 503 | 触发风控后需冷却 |
+| 路由                              | 结果        | 耗时                 |
+| --------------------------------- | ----------- | -------------------- |
+| `/healthz`                        | ✅          | 即时                 |
+| `/weibo/user/1195230310`          | ✅ 10 条    | ~14s                 |
+| `/youtube/channel/...`            | ✅ 30 条    | ~10s                 |
+| `/github/activity/DIYgod`         | ✅ 26 条    | ~14s                 |
+| `/telegram/channel/awesomeRSSHub` | ✅ 20 条    | ~27s                 |
+| `/zhihu/people/activities/diygod` | ✅ 7 条     | 首次 74s，缓存后即时 |
+| `/bilibili/user/dynamic/2267573`  | ⚠️ 间歇 503 | 触发风控后需冷却     |
 
 ### 两个常见现象（不是配置错误）
 
@@ -90,12 +90,12 @@ cd /path/to/RSSHub && ./check.sh urls.txt
 
 ## 与 Docker 方案的对比（实测）
 
-| | Docker（优化前） | Docker（方案 A） | **Node 原生** |
-|---|---|---|---|
-| 常驻内存 | 493 MB | 205 MB | **100–190 MB** |
-| 额外虚拟机开销 | 250 MB | 250 MB | **0** |
-| 磁盘 | 1.25 GB | 1.25 GB | 383 MB |
-| 开机自启 | ✅ | ✅ | ✅ launchd |
+|                | Docker（优化前） | Docker（方案 A） | **Node 原生**  |
+| -------------- | ---------------- | ---------------- | -------------- |
+| 常驻内存       | 493 MB           | 205 MB           | **100–190 MB** |
+| 额外虚拟机开销 | 250 MB           | 250 MB           | **0**          |
+| 磁盘           | 1.25 GB          | 1.25 GB          | 383 MB         |
+| 开机自启       | ✅               | ✅               | ✅ launchd     |
 
 ## 从原生切回 Docker
 
@@ -139,6 +139,7 @@ cd .. && docker compose up -d --build
 `bili_config.json` 的 `apprise.notify_url` 为空时回退为旧行为，直接调用 Telegram Bot API；Docker 版用环境变量 `BILI_APPRISE_URL` 覆盖（容器内必须用 `host.docker.internal`，`127.0.0.1` 指向容器自身）。
 
 **监控路由**：
+
 - `/bilibili/user/dynamic/504934876` — 动态
 - `/bilibili/user/video/504934876` — 视频投稿
 
@@ -168,9 +169,10 @@ launchctl print gui/$(id -u)/com.bili.notify | grep -E 'state|pid'  # 服务状�
 - `name`：随便起，只用于推送消息里显示
 - `routes`：`dynamic`=动态，`video`=视频投稿；只想要一种就只写一个
 
-**当前已监控 19 个 UP主**（共 38 个 feed：动态+视频各 19）。
+**当前已监控 19 个 UP主**（共 38 个 feed：动态+视频各 19），另有 1 个通用 RSS 源（Farnam Street），共 39 个 feed。
 
 **改完必须重启服务生效**：
+
 ```bash
 launchctl kickstart -k gui/$(id -u)/com.bili.notify
 ```
@@ -179,15 +181,41 @@ launchctl kickstart -k gui/$(id -u)/com.bili.notify
 
 **其他配置**也在 `bili_config.json`：`interval`（轮询秒数）、`apprise.notify_url`（网关地址，推荐）、`telegram`（token/chat_id，仅在网关留空时使用）、`rsshub_base`。
 
+### ➕ 添加非 B 站 RSS 源（2027-01-01 新增）
+
+`bili_config.json` 的 `rss_feeds` 数组可接入任意 RSSHub 路由，复用同一套轮询、去重、单轮上限和 Telegram 推送。当前已接入 Farnam Street：`/rss/https%3A%2F%2Ffs.blog%2Ffeed%2F`（官方镜像需 `ALLOW_USER_SUPPLY_UNSAFE_DOMAIN=true`，`docker-compose.yml` 已配置）。
+
+```json
+"rss_feeds": [
+  {
+    "id": "fs_blog",
+    "name": "Farnam Street",
+    "url": "/rss/https%3A%2F%2Ffs.blog%2Ffeed%2F",
+    "route": "文章",
+    "header": "Farnam Street 新文章",
+    "tags": ["FarnamStreet", "文章"]
+  }
+]
+```
+
+- `id`：状态键（改名不影响去重）；`name`：日志来源名
+- `url`：完整 URL 或 RSSHub 路由路径（相对路径自动拼 `rsshub_base`/`BILI_RSSHUB_BASE` 并带 `ACCESS_KEY`）
+- 可选：`header`（推送标题，缺省为「platform+label+更新」）、`tags`（缺省用 platform+route+name）、`platform`（默认取 name）、`desc_limit`（摘要截断，默认 300）、`compact_desc`（压缩摘要空白，RSS 源默认 true）
+- 推送消息格式与 B 站一致：标题 + 摘要 + 查看详情链接
+
+改完重启：Docker 版执行 `docker compose build telegram-notifier && docker compose up -d telegram-notifier`。新 feed 首次只记录现有内容（不推送），之后有新条目才推送。
+
 ### 🔁 跨源去重（2026-12-06 修复）
 
 **问题**：UP主投稿新视频时，同一条内容会同时出现在两个源里——
+
 - 「动态」源：一条视频投稿转发，`link` 是动态 ID（`t.bilibili.com/...`）
 - 「视频」源：原创投稿，`link` 是 BV 号（`bilibili.com/video/BV...`）
 
 两源的 `guid` 完全不同，早期版本会把它**推送两次**（实测 12-06 11:00「盯着也能被偷光」被推了 2 次）。
 
 **修复逻辑**：用媒体键 `UP主UID|BV号|标准化标题` 做跨源去重。
+
 - 同一条视频在动态+视频两源 → 合并成 1 条，**优先用视频源**（链接更直接）
 - 转发动态若标题不同（如「大家周末好～来看看新节目」）→ 标题不同则 key 不同，**独立保留**，不误合并
 - 已推送的媒体键持久化在 `bili_notify_state.json` 的 `pushed_media` 字段（限 1000 条），防止动态先推、视频后到再补推一次
@@ -196,6 +224,7 @@ launchctl kickstart -k gui/$(id -u)/com.bili.notify
 **验证方式**：把同一视频的动态+视频两条同时作为"新内容"喂进去，应只推送 1 条且来源为 video。
 
 **注意事项**：
+
 - **首次运行只记录不推送**：新加的 feed 首次只记录现有内容，避免把历史条目一次性刷屏。之后只推新内容。
 - **去重状态**：`bili_notify_state.json`（按 feed 分开保存，各最近 200 条指纹；另有 `pushed_media` 跨源去重键，最近 1000 条）。清空它 + 重启服务 = 重新初始化（所有 feed 都会重新记录不推送）。
 - **单实例租约**：每轮开始时创建 `.bili_notify.lease`，抓取、发送和保存期间持续更新心跳，结束后释放。native 与 Docker 共用同一目录，因此不能同时投递；后启动的一方会跳过本轮。
@@ -250,8 +279,8 @@ RSSHub 缓存命中时日志会显示数据源为 `RSSHub`；冷启动超时则�
 
 ```json
 {
-  "sec_uid": "MS4wLjABAAAA...",
-  "name": "创作者名字"
+    "sec_uid": "MS4wLjABAAAA...",
+    "name": "创作者名字"
 }
 ```
 
@@ -286,8 +315,8 @@ DOUYIN_TELEGRAM_BOT_TOKEN=... DOUYIN_TELEGRAM_CHAT_ID=... node douyin_notify.mjs
 - RSSHub 请求失败、返回 0 条或内容无效时，才启动浏览器兜底
 - 浏览器兜底先走 PC 主页，再降级到移动分享页
 - 可用环境变量覆盖 RSSHub 地址：
-  - 原生：`DOUYIN_RSSHUB_BASE=http://127.0.0.1:1200`
-  - Docker：Compose 已设为 `http://rsshub-feed-service:1200`
+    - 原生：`DOUYIN_RSSHUB_BASE=http://127.0.0.1:1200`
+    - Docker：Compose 已设为 `http://rsshub-feed-service:1200`
 - 如需强制使用浏览器兜底，把 `use_rsshub` 设为 `false`
 
 ### 注意事项
